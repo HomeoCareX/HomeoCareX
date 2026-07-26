@@ -113,7 +113,8 @@ def telecaller_overview(
         avg_scores = next((m.avg_scores for m in metrics if m.avg_scores), None)
         result.append(TelecallerOverviewItem(
             telecaller_id=tc.id, name=tc.name,
-            total_calls=len(calls), total_conversions=len(conversions),
+            total_calls=len(calls), total_connected=len(connected),
+            total_conversions=len(conversions),
             conversion_rate=rate, avg_scores=avg_scores,
             trend=_trend(metrics),
         ))

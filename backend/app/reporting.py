@@ -627,6 +627,8 @@ def clinic_conversion_chart(db: Session, clinic_id: str, weeks: int = 12) -> lis
             "calls": len(calls),
             "connected": connected,
             "conversions": conversions,
-            "conversion_rate": round(conversions / connected * 100, 1) if connected else 0.0,
+            # None, not 0.0, for a week with no connected calls — plotting it as
+            # 0% reads as "we converted nobody" when nobody was even called.
+            "conversion_rate": round(conversions / connected * 100, 1) if connected else None,
         })
     return out

@@ -17,12 +17,15 @@ export default function Profile() {
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "security" ? "security" : "profile";
 
-  const { data: me, isLoading } = useQuery({
+  const { data: me, isLoading, error } = useQuery({
     queryKey: ["me"],
     queryFn: async () => (await api.get<Me>("/v1/me")).data,
   });
 
-  if (isLoading || !me) return <BrandLoader message="Loading your profile…" />;
+  if (isLoading) return <BrandLoader message="Loading your profile…" />;
+  // Without this the spinner never stops when the request fails.
+  if (error || !me)
+    return <div className="empty">{error ? apiError(error) : "Could not load your profile."}</div>;
 
   return (
     <>

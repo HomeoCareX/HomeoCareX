@@ -8,16 +8,31 @@ from ..database import get_db
 from ..deps import get_current_user, require
 from ..models import RolePermission, User
 from ..permissions import ASSIGNABLE_ROLES, ROLES
-from ..schemas import StaffAcceptInvite, StaffInvite, StaffUpdate, UserOut
+from ..schemas import StaffAcceptInvite, StaffInvite, StaffOption, StaffUpdate, UserOut
 from ..security import hash_pin, send_sms, verify_otp_proof
 
 router = APIRouter(prefix="/v1", tags=["staff"])
 
 
 @router.get("/staff", response_model=list[UserOut])
-def list_staff(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+def list_staff(user: User = Depends(require("staff.manage")), db: Session = Depends(get_db)):
+    """Full roster, including contact details — staff managers only (§2 matrix)."""
     rows = db.scalars(select(User).where(User.clinic_id == user.clinic_id)).all()
     return rows
+
+
+@router.get("/staff/assignable", response_model=list[StaffOption])
+def list_assignable_staff(
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    """Names only, for the "assign a doctor / telecaller" drop-downs. Every role
+    needs this, but nobody outside staff.manage needs colleagues' phone or email.
+    """
+    rows = db.scalars(
+        select(User).where(User.clinic_id == user.clinic_id, User.is_active.is_(True))
+        .order_by(User.name)
+    ).all()
+    return [r for r in rows if r.pin_hash is not None]
 
 
 @router.post("/staff/invite", status_code=201)

@@ -7,6 +7,8 @@ export interface User {
   role: string;
   role_level: number;
   is_active: boolean;
+  /** Invited but has not set a PIN yet, so cannot log in. */
+  invite_pending?: boolean;
 }
 
 export interface Me extends User {
@@ -36,17 +38,36 @@ export interface Patient {
   dob?: string | null;
   age_years?: number | null;
   phone: string;
+  alt_phone?: string | null;
   email?: string | null;
   address?: string | null;
   city?: string | null;
+  pincode?: string | null;
+  blood_group?: string | null;
+  allergies?: string | null;
+  chronic_conditions?: string | null;
+  current_medications?: string | null;
+  family_history?: string | null;
+  referred_by?: string | null;
+  abha_id?: string | null;
   assigned_doctor_id?: string | null;
   assigned_telecaller_id?: string | null;
   patient_type: string;
   patient_status: string;
   primary_disease_id?: string | null;
   lead_source?: string | null;
+  lead_notes?: string | null;
   consent_recording: boolean;
   created_at: string;
+}
+
+export interface PatientStats {
+  total: number;
+  by_status: Record<string, number>;
+  active: number;
+  lead: number;
+  onboarded: number;
+  not_interested: number;
 }
 
 export interface Disease {
@@ -282,6 +303,7 @@ export interface TelecallerOverviewItem {
   telecaller_id: string;
   name: string;
   total_calls: number;
+  total_connected: number;
   total_conversions: number;
   conversion_rate: number;
   avg_scores?: Record<string, number> | null;
@@ -294,7 +316,8 @@ export interface ConversionWeek {
   calls: number;
   connected: number;
   conversions: number;
-  conversion_rate: number;
+  /** null when no calls connected that week — there is no rate to plot. */
+  conversion_rate: number | null;
 }
 
 export const TREND_LABELS: Record<string, string> = {
@@ -302,3 +325,16 @@ export const TREND_LABELS: Record<string, string> = {
   declining: "↓ declining",
   stable: "→ steady",
 };
+
+/** Minimal staff record for assignment drop-downs (no contact details). */
+export interface StaffOption {
+  id: string;
+  name: string;
+  role: string;
+  is_active: boolean;
+}
+
+/** Dropdown label for a disease: English plus the Gujarati name when present. */
+export function diseaseLabel(d: Disease): string {
+  return d.name_gu ? d.name + " — " + d.name_gu : d.name;
+}

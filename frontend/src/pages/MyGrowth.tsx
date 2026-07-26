@@ -77,11 +77,18 @@ export default function MyGrowth() {
         <Link to="/reports" className="btn secondary">📄 My reports</Link>
       </div>
 
+      {/* Each tile names its own basis — "Repeated mistakes" beside "Connected
+          calls" invited reading it as a per-call figure, but it is the running
+          total of coaching flags, and one call can raise several. */}
       <div className="stat-grid">
         <div className="stat"><div className="n">{totals.conversions}</div><div className="l">Patients converted</div></div>
-        <div className="stat"><div className="n">{overallRate}%</div><div className="l">Conversion rate</div></div>
+        <div className="stat" title="Conversions as a share of connected calls">
+          <div className="n">{overallRate}%</div><div className="l">Of connected calls</div>
+        </div>
         <div className="stat"><div className="n">{totals.connected}</div><div className="l">Connected calls</div></div>
-        <div className="stat"><div className="n">{totals.repeats}</div><div className="l">Repeated mistakes</div></div>
+        <div className="stat" title="Total coaching flags repeated from earlier feedback across this period. One call can raise more than one.">
+          <div className="n">{totals.repeats}</div><div className="l">Repeat flags (period total)</div>
+        </div>
       </div>
 
       <div className="card" style={{ marginTop: 20 }}>

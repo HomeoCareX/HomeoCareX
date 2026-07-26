@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api, apiError } from "../api/client";
 import { BrandLoader } from "../components/BrandLoader";
-import type { Disease, Patient, User } from "../api/types";
+import { diseaseLabel, type Disease, type Patient, type StaffOption } from "../api/types";
 
 function tomorrow(): string {
   const d = new Date();
@@ -21,11 +21,13 @@ export default function CallListBuilder() {
 
   const { data: leads = [], isLoading } = useQuery({
     queryKey: ["patients", "lead"],
-    queryFn: async () => (await api.get<Patient[]>("/v1/patients", { params: { status: "lead" } })).data,
+    // Without an explicit limit the API returns only its 50-row default, so a
+    // clinic with more open leads could never assign the rest.
+    queryFn: async () => (await api.get<Patient[]>("/v1/patients", { params: { status: "lead", limit: 200 } })).data,
   });
   const { data: staff = [] } = useQuery({
-    queryKey: ["staff"],
-    queryFn: async () => (await api.get<User[]>("/v1/staff")).data,
+    queryKey: ["staff-assignable"],
+    queryFn: async () => (await api.get<StaffOption[]>("/v1/staff/assignable")).data,
   });
   const telecallers = staff.filter((u) => u.role === "telecaller" && u.is_active);
 
@@ -133,8 +135,8 @@ function AddLeadModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =
   });
 
   const { data: staff = [] } = useQuery({
-    queryKey: ["staff"],
-    queryFn: async () => (await api.get<User[]>("/v1/staff")).data,
+    queryKey: ["staff-assignable"],
+    queryFn: async () => (await api.get<StaffOption[]>("/v1/staff/assignable")).data,
   });
 
   const telecallers = staff.filter((u) => u.role === "telecaller" && u.is_active);
@@ -184,7 +186,7 @@ function AddLeadModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =
             <label>Disease / complaint</label>
             <select className="input" value={f.primary_disease_id} onChange={(e) => setF({ ...f, primary_disease_id: e.target.value })}>
               <option value="">— select —</option>
-              {diseases.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              {diseases.map((d) => <option key={d.id} value={d.id}>{diseaseLabel(d)}</option>)}
             </select>
           </div>
           <div>

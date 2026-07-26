@@ -81,9 +81,11 @@ export default function TelecallerOverview() {
   const conversionPoints: Point[] = weeks.map((w) => ({
     label: shortWeek(w.week_start), value: w.conversions,
   }));
-  const ratePoints: Point[] = weeks.map((w) => ({
-    label: shortWeek(w.week_start), value: w.conversion_rate,
-  }));
+  // Weeks with no connected calls have no rate — drop them rather than drawing
+  // them as 0%, which reads as "converted nobody" instead of "called nobody".
+  const ratePoints: Point[] = weeks
+    .filter((w) => w.conversion_rate != null)
+    .map((w) => ({ label: shortWeek(w.week_start), value: w.conversion_rate as number }));
   const totalConverted = weeks.reduce((a, w) => a + w.conversions, 0);
 
   return (
@@ -130,8 +132,9 @@ export default function TelecallerOverview() {
             <table>
               <thead>
                 <tr>
-                  <th>Telecaller</th><th>Calls</th><th>Converted</th>
-                  <th>Rate</th><th>Trend</th><th>Skill scores</th><th></th>
+                  <th>Telecaller</th><th>Calls</th><th>Connected</th><th>Converted</th>
+                  <th title="Conversions as a share of connected calls">Rate</th>
+                  <th>Trend</th><th>Skill scores</th><th></th>
                 </tr>
               </thead>
               <tbody>
@@ -139,6 +142,7 @@ export default function TelecallerOverview() {
                   <tr key={t.telecaller_id}>
                     <td><b>{t.name}</b></td>
                     <td>{t.total_calls}</td>
+                    <td>{t.total_connected}</td>
                     <td>{t.total_conversions}</td>
                     <td>{t.conversion_rate}%</td>
                     <td><span className={`chip trend-${t.trend}`}>{TREND_LABELS[t.trend]}</span></td>

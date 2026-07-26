@@ -37,9 +37,19 @@ export default function Staff() {
                 <td><b>{u.name}</b></td>
                 <td>{ROLE_LABELS[u.role] ?? u.role}</td>
                 <td className="muted">{u.phone}</td>
-                <td>{u.is_active ? <span className="chip active">active</span> : <span className="chip not_interested">inactive</span>}</td>
+                <td>
+                  {u.invite_pending
+                    ? <span className="chip lead">invited</span>
+                    : u.is_active
+                      ? <span className="chip active">active</span>
+                      : <span className="chip not_interested">inactive</span>}
+                </td>
                 <td style={{ textAlign: "right" }}>
-                  {u.role !== "main_doctor" && (
+                  {/* A pending invite has no PIN yet — "Reactivate" would claim
+                      to enable an account that still cannot log in. */}
+                  {u.invite_pending ? (
+                    <span className="muted" style={{ fontSize: 13 }}>waiting for them to accept</span>
+                  ) : u.role !== "main_doctor" && (
                     <button className="btn secondary" onClick={() => toggle.mutate(u)}>
                       {u.is_active ? "Deactivate" : "Reactivate"}
                     </button>
