@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../api/client";
 import { BrandLoader } from "../components/BrandLoader";
-import { CASE_STATUS_LABELS, type CaseSummary, type Patient, type User } from "../api/types";
+import { CASE_STATUS_LABELS, diseaseLabel, type CaseSummary, type Disease, type Patient, type StaffOption } from "../api/types";
 
 
 function initials(first: string, last?: string | null) {
@@ -32,14 +32,23 @@ export default function PatientDetail() {
   });
 
   const { data: staff = [] } = useQuery({
-    queryKey: ["staff"],
-    queryFn: async () => (await api.get<User[]>("/v1/staff")).data,
+    queryKey: ["staff-assignable"],
+    queryFn: async () => (await api.get<StaffOption[]>("/v1/staff/assignable")).data,
+  });
+
+  const { data: diseases = [] } = useQuery({
+    queryKey: ["diseases"],
+    queryFn: async () => (await api.get<Disease[]>("/v1/diseases")).data,
   });
 
   if (isLoading) return <BrandLoader message="Loading patient…" />;
   if (isError || !p) return <div className="empty">Patient not found. <Link to="/patients">Back</Link></div>;
 
   const assignedTelecaller = staff.find((u) => u.id === p.assigned_telecaller_id);
+  const assignedDoctor = staff.find((u) => u.id === p.assigned_doctor_id);
+  const complaint = diseases.find((d) => d.id === p.primary_disease_id);
+  const hasClinical = !!(p.blood_group || p.allergies || p.chronic_conditions
+    || p.current_medications || p.family_history);
 
   const field = (label: string, value: React.ReactNode) => (
     <div className="detail-field">
@@ -72,8 +81,23 @@ export default function PatientDetail() {
           <div className="card">
             <div className="card-title">Contact</div>
             {field("Phone", p.phone)}
+            {p.alt_phone && field("Alternate phone", p.alt_phone)}
+            {p.email && field("Email", p.email)}
             {field("City", p.city)}
+            {p.address && field("Address", p.address)}
+            {p.pincode && field("Pincode", p.pincode)}
           </div>
+
+          {hasClinical && (
+            <div className="card" style={{ marginTop: 16 }}>
+              <div className="card-title">Clinical background</div>
+              {p.blood_group && field("Blood group", p.blood_group)}
+              {p.allergies && field("Allergies", p.allergies)}
+              {p.chronic_conditions && field("Chronic conditions", p.chronic_conditions)}
+              {p.current_medications && field("Current medications", p.current_medications)}
+              {p.family_history && field("Family history", p.family_history)}
+            </div>
+          )}
           <div className="card" style={{ marginTop: 16 }}>
             <div className="card-title">Consent & records</div>
             {field("Recording consent", p.consent_recording
@@ -83,8 +107,13 @@ export default function PatientDetail() {
           </div>
           <div className="card" style={{ marginTop: 16 }}>
             <div className="card-title">Classification</div>
+            {field("Primary complaint", complaint ? diseaseLabel(complaint) : null)}
             {field("Patient type", p.patient_type === "online" ? "Online (Telecaller)" : "In-Clinic (Assistant Doctor)")}
-            {p.patient_type === "online" && field("Assigned telecaller", assignedTelecaller ? assignedTelecaller.name : (p.assigned_telecaller_id || "Unassigned"))}
+            {p.patient_type === "online"
+              ? field("Assigned telecaller", assignedTelecaller?.name ?? (p.assigned_telecaller_id ? "Unknown" : "Unassigned"))
+              : field("Assigned doctor", assignedDoctor?.name ?? (p.assigned_doctor_id ? "Unknown" : "Unassigned"))}
+            {p.referred_by && field("Referred by", p.referred_by)}
+            {p.abha_id && field("ABHA ID", p.abha_id)}
           </div>
         </div>
 

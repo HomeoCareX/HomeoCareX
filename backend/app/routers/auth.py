@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -9,6 +9,7 @@ from ..config import settings
 from ..database import get_db
 from ..models import Clinic, OtpCode, RefreshToken, RolePermission, User
 from ..permissions import default_permissions_rows
+from ..ratelimit import credential_limiter, otp_send_limiter
 from ..schemas import (
     ClinicChoice,
     ClinicRegister,
@@ -85,7 +86,7 @@ def _resolve_user_by_phone(
     return users[0]
 
 
-@router.post("/clinics-for-phone")
+@router.post("/clinics-for-phone", dependencies=[Depends(credential_limiter)])
 def clinics_for_phone(payload: OtpSend, db: Session = Depends(get_db)):
     """Lets the login screen show a clinic picker before asking for the PIN."""
     users = db.scalars(
@@ -166,7 +167,7 @@ def register_clinic(payload: ClinicRegister, db: Session = Depends(get_db)):
     }
 
 
-@router.post("/otp/send")
+@router.post("/otp/send", dependencies=[Depends(otp_send_limiter)])
 def otp_send(payload: OtpSend, db: Session = Depends(get_db)):
     code = generate_otp()
     db.add(
@@ -185,7 +186,7 @@ def otp_send(payload: OtpSend, db: Session = Depends(get_db)):
     return resp
 
 
-@router.post("/otp/verify")
+@router.post("/otp/verify", dependencies=[Depends(credential_limiter)])
 def otp_verify(payload: OtpVerify, db: Session = Depends(get_db)):
     otp = db.scalar(
         select(OtpCode)
@@ -209,7 +210,7 @@ def otp_verify(payload: OtpVerify, db: Session = Depends(get_db)):
     return {"verified": True, "otp_token": create_otp_proof(payload.phone, payload.purpose)}
 
 
-@router.post("/pin/set")
+@router.post("/pin/set", dependencies=[Depends(credential_limiter)])
 def pin_set(payload: PinSet, db: Session = Depends(get_db)):
     if not verify_otp_proof(payload.otp_token, payload.phone, "register") and not verify_otp_proof(
         payload.otp_token, payload.phone, "reset"
@@ -221,7 +222,7 @@ def pin_set(payload: PinSet, db: Session = Depends(get_db)):
     return _issue_tokens(db, user)
 
 
-@router.post("/login", response_model=TokenPair)
+@router.post("/login", response_model=TokenPair, dependencies=[Depends(credential_limiter)])
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     user = _resolve_user_by_phone(db, payload.phone, payload.clinic_id, active_only=True)
     if not user.pin_hash:

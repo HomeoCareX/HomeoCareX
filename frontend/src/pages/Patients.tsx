@@ -3,11 +3,11 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api, apiError } from "../api/client";
 import { BrandLoader } from "../components/BrandLoader";
-import type { Disease, Patient, User } from "../api/types";
+import { diseaseLabel, type Disease, type Patient, type PatientStats, type StaffOption } from "../api/types";
 
-// The API caps `limit` at 200; ask for the max so the list and its CSV export
-// aren't silently trimmed to the 50-row default.
-const PAGE_LIMIT = 200;
+const PAGE_SIZE = 50;
+// The API caps `limit` at 200, so a full export walks the list a page at a time.
+const EXPORT_CHUNK = 200;
 
 const STATUS_TABS = [
   { key: "", label: "All" },
@@ -20,25 +20,65 @@ const STATUS_TABS = [
 export default function Patients() {
   const [q, setQ] = useState("");
   const [statusTab, setStatusTab] = useState("");
+  const [page, setPage] = useState(0);
   const [showAdd, setShowAdd] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const qc = useQueryClient();
 
+  // Reset to the first page whenever the filters change, or the offset could
+  // point past the end of a smaller result set.
+  const changeFilter = (fn: () => void) => { fn(); setPage(0); };
+
   const { data: patients = [], isLoading } = useQuery({
-    queryKey: ["patients", q, statusTab],
+    queryKey: ["patients", q, statusTab, page],
     queryFn: async () =>
       (await api.get<Patient[]>("/v1/patients", {
-        params: { q: q || undefined, status: statusTab || undefined, limit: PAGE_LIMIT },
+        params: {
+          q: q || undefined, status: statusTab || undefined,
+          limit: PAGE_SIZE, offset: page * PAGE_SIZE,
+        },
       })).data,
   });
+
+  // Server-side count for the same filters, so the pager knows the real total.
+  const { data: stats } = useQuery({
+    queryKey: ["patient-stats", q],
+    queryFn: async () =>
+      (await api.get<PatientStats>("/v1/patients/stats", { params: { q: q || undefined } })).data,
+  });
+
+  const total = statusTab ? stats?.by_status?.[statusTab] ?? 0 : stats?.total ?? 0;
+  const lastPage = Math.max(0, Math.ceil(total / PAGE_SIZE) - 1);
+  const from = total === 0 ? 0 : page * PAGE_SIZE + 1;
+  const to = Math.min(total, page * PAGE_SIZE + patients.length);
+
+  const exportAll = async () => {
+    setExporting(true);
+    try {
+      const rows: Patient[] = [];
+      for (let offset = 0; ; offset += EXPORT_CHUNK) {
+        const chunk = (await api.get<Patient[]>("/v1/patients", {
+          params: {
+            q: q || undefined, status: statusTab || undefined,
+            limit: EXPORT_CHUNK, offset,
+          },
+        })).data;
+        rows.push(...chunk);
+        if (chunk.length < EXPORT_CHUNK) break;
+      }
+      downloadCsv(rows, csvFilename(statusTab));
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <>
       <div className="topbar">
         <h1 className="h1">Patients</h1>
         <div style={{ display: "flex", gap: 10 }}>
-          <button className="btn secondary" disabled={patients.length === 0}
-            onClick={() => downloadCsv(patients, csvFilename(statusTab))}>
-            ⬇ Export CSV
+          <button className="btn secondary" disabled={total === 0 || exporting} onClick={exportAll}>
+            {exporting ? "Exporting…" : `⬇ Export CSV${total ? ` (${total})` : ""}`}
           </button>
           <button className="btn" onClick={() => setShowAdd(true)}>+ Add patient</button>
         </div>
@@ -47,20 +87,21 @@ export default function Patients() {
       <div className="tabs">
         {STATUS_TABS.map((t) => (
           <button key={t.key} className={`tab-btn ${statusTab === t.key ? "active" : ""}`}
-            onClick={() => setStatusTab(t.key)}>
+            onClick={() => changeFilter(() => setStatusTab(t.key))}>
             {t.label}
           </button>
         ))}
       </div>
 
       <div className="toolbar">
-        <input className="input" placeholder="Search name, phone or code…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input" placeholder="Search name, phone or code…" value={q}
+          onChange={(e) => changeFilter(() => setQ(e.target.value))} />
         <span className="spacer" />
         {!isLoading && (
           <span className="muted">
-            {patients.length === PAGE_LIMIT
-              ? `First ${PAGE_LIMIT} — narrow the search to see the rest`
-              : `${patients.length} ${patients.length === 1 ? "patient" : "patients"}`}
+            {total === 0
+              ? "No matches"
+              : `${from}–${to} of ${total} ${total === 1 ? "patient" : "patients"}`}
           </span>
         )}
       </div>
@@ -91,6 +132,20 @@ export default function Patients() {
           </div>
         )}
       </div>
+
+      {total > PAGE_SIZE && (
+        <div className="toolbar" style={{ marginTop: 12 }}>
+          <button className="btn secondary" disabled={page === 0} onClick={() => setPage(page - 1)}>
+            ← Previous
+          </button>
+          <span className="spacer" />
+          <span className="muted">Page {page + 1} of {lastPage + 1}</span>
+          <span className="spacer" />
+          <button className="btn secondary" disabled={page >= lastPage} onClick={() => setPage(page + 1)}>
+            Next →
+          </button>
+        </div>
+      )}
 
       {showAdd && (
         <AddPatientModal
@@ -144,10 +199,15 @@ function downloadCsv(rows: Patient[], filename: string) {
 
 function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [err, setErr] = useState("");
+  const [showClinical, setShowClinical] = useState(false);
   const [f, setF] = useState<any>({
     first_name: "", last_name: "", phone: "", age_years: "", gender: "male",
     city: "", primary_disease_id: "", patient_status: "active", consent_recording: false,
     patient_type: "clinic", assigned_telecaller_id: "", assigned_doctor_id: "",
+    // Optional intake detail — stored and shown on the patient record.
+    alt_phone: "", email: "", address: "", pincode: "", blood_group: "",
+    allergies: "", chronic_conditions: "", current_medications: "",
+    family_history: "", referred_by: "",
   });
   const upd = (k: string, v: any) => setF({ ...f, [k]: v });
 
@@ -157,8 +217,8 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
   });
 
   const { data: staff = [] } = useQuery({
-    queryKey: ["staff"],
-    queryFn: async () => (await api.get<User[]>("/v1/staff")).data,
+    queryKey: ["staff-assignable"],
+    queryFn: async () => (await api.get<StaffOption[]>("/v1/staff/assignable")).data,
   });
 
   const telecallers = staff.filter((u) => u.role === "telecaller" && u.is_active);
@@ -166,8 +226,18 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
 
   const save = useMutation({
     mutationFn: async () => {
+      // The API rejects "" for optional fields it validates (phone, email), so
+      // send null for anything the user left blank.
+      const blanksToNull = Object.fromEntries(
+        Object.entries(f).map(([k, v]) => [k, v === "" ? null : v])
+      );
       const payload = {
-        ...f,
+        ...blanksToNull,
+        first_name: f.first_name,
+        phone: f.phone,
+        gender: f.gender,
+        consent_recording: f.consent_recording,
+        patient_type: f.patient_type,
         age_years: f.age_years ? Number(f.age_years) : null,
         primary_disease_id: f.primary_disease_id || null,
         last_name: f.last_name || null,
@@ -201,7 +271,7 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
             <input className="input" value={f.phone} onChange={(e) => upd("phone", e.target.value)} />
           </div>
           <div>
-            <label>Age</label>
+            <label>Age *</label>
             <input className="input" type="number" value={f.age_years} onChange={(e) => upd("age_years", e.target.value)} />
           </div>
           <div>
@@ -222,7 +292,7 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
             <label>Primary complaint</label>
             <select className="input" value={f.primary_disease_id} onChange={(e) => upd("primary_disease_id", e.target.value)}>
               <option value="">— select —</option>
-              {diseases.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+              {diseases.map((d) => <option key={d.id} value={d.id}>{diseaseLabel(d)}</option>)}
             </select>
           </div>
         </div>
@@ -253,6 +323,71 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
             </div>
           )}
         </div>
+        <button className="btn secondary" style={{ marginTop: 16 }}
+          onClick={() => setShowClinical(!showClinical)}>
+          {showClinical ? "− Hide" : "+ Add"} contact & clinical details
+        </button>
+
+        {showClinical && (
+          <>
+            <div className="row" style={{ marginTop: 12 }}>
+              <div>
+                <label>Alternate mobile</label>
+                <input className="input" value={f.alt_phone} onChange={(e) => upd("alt_phone", e.target.value)} />
+              </div>
+              <div>
+                <label>Email</label>
+                <input className="input" value={f.email} onChange={(e) => upd("email", e.target.value)} />
+              </div>
+              <div>
+                <label>Pincode</label>
+                <input className="input" value={f.pincode} onChange={(e) => upd("pincode", e.target.value)} />
+              </div>
+            </div>
+            <div className="row">
+              <div style={{ flex: 2 }}>
+                <label>Address</label>
+                <input className="input" value={f.address} onChange={(e) => upd("address", e.target.value)} />
+              </div>
+              <div>
+                <label>Blood group</label>
+                <select className="input" value={f.blood_group} onChange={(e) => upd("blood_group", e.target.value)}>
+                  <option value="">— select —</option>
+                  {["A+", "A−", "B+", "B−", "AB+", "AB−", "O+", "O−"].map((b) => (
+                    <option key={b} value={b}>{b}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="row">
+              <div>
+                <label>Allergies</label>
+                <input className="input" value={f.allergies} onChange={(e) => upd("allergies", e.target.value)} />
+              </div>
+              <div>
+                <label>Chronic conditions</label>
+                <input className="input" value={f.chronic_conditions} onChange={(e) => upd("chronic_conditions", e.target.value)} />
+              </div>
+            </div>
+            <div className="row">
+              <div>
+                <label>Current medications</label>
+                <input className="input" value={f.current_medications} onChange={(e) => upd("current_medications", e.target.value)} />
+              </div>
+              <div>
+                <label>Family history</label>
+                <input className="input" value={f.family_history} onChange={(e) => upd("family_history", e.target.value)} />
+              </div>
+            </div>
+            <div className="row">
+              <div>
+                <label>Referred by</label>
+                <input className="input" value={f.referred_by} onChange={(e) => upd("referred_by", e.target.value)} />
+              </div>
+            </div>
+          </>
+        )}
+
         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 16 }}>
           <input type="checkbox" checked={f.consent_recording} onChange={(e) => upd("consent_recording", e.target.checked)} />
           Patient consents to recording & data storage
@@ -260,7 +395,8 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
         {err && <div className="error">{err}</div>}
         <div className="row" style={{ marginTop: 20 }}>
           <button className="btn secondary" onClick={onClose}>Cancel</button>
-          <button className="btn" disabled={!f.first_name || !f.phone || (f.patient_type === "online" && !f.assigned_telecaller_id) || (f.patient_type === "clinic" && !f.assigned_doctor_id) || save.isPending}
+          {/* Age or DOB is required server-side, so gate the button on it too. */}
+          <button className="btn" disabled={!f.first_name || !f.phone || !f.age_years || (f.patient_type === "online" && !f.assigned_telecaller_id) || (f.patient_type === "clinic" && !f.assigned_doctor_id) || save.isPending}
             onClick={() => save.mutate()}>
             {save.isPending ? "Saving…" : "Save patient"}
           </button>

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../api/client";
 import { BrandLoader } from "../components/BrandLoader";
-import type { Patient } from "../api/types";
+import type { Patient, PatientStats } from "../api/types";
 import { useAuth } from "../store/auth";
 
 function greetingName(name?: string | null): string {
@@ -16,9 +16,18 @@ function greetingName(name?: string | null): string {
 export default function Dashboard() {
   const user = useAuth((s) => s.user);
   const isTelecaller = user?.role === "telecaller";
+  // Counts come from /patients/stats (a server-side COUNT). Deriving them from
+  // /patients would cap every card at the endpoint's 50-row default.
+  const { data: stats, isLoading: statsLoading } = useQuery({
+    queryKey: ["patient-stats"],
+    queryFn: async () => (await api.get<PatientStats>("/v1/patients/stats")).data,
+    enabled: !isTelecaller,
+  });
+
   const { data: patients = [], isLoading } = useQuery({
-    queryKey: ["patients"],
-    queryFn: async () => (await api.get<Patient[]>("/v1/patients")).data,
+    queryKey: ["patients", "recent"],
+    queryFn: async () =>
+      (await api.get<Patient[]>("/v1/patients", { params: { limit: 6 } })).data,
     enabled: !isTelecaller,
   });
 
@@ -38,11 +47,7 @@ export default function Dashboard() {
     );
   }
 
-  if (isLoading) return <BrandLoader message="Loading your dashboard…" />;
-
-  const leads = patients.filter((p) => p.patient_status === "lead").length;
-  const active = patients.filter((p) => p.patient_status === "active").length;
-  const onboarded = patients.filter((p) => p.patient_status === "onboarded").length;
+  if (isLoading || statsLoading) return <BrandLoader message="Loading your dashboard…" />;
 
   return (
     <>
@@ -52,10 +57,10 @@ export default function Dashboard() {
       </div>
 
       <div className="stat-grid">
-        <div className="stat"><div className="n">{patients.length}</div><div className="l">Total patients</div></div>
-        <div className="stat"><div className="n">{active}</div><div className="l">Active</div></div>
-        <div className="stat"><div className="n">{leads}</div><div className="l">Leads</div></div>
-        <div className="stat"><div className="n">{onboarded}</div><div className="l">Onboarded</div></div>
+        <div className="stat"><div className="n">{stats?.total ?? 0}</div><div className="l">Total patients</div></div>
+        <div className="stat"><div className="n">{stats?.active ?? 0}</div><div className="l">Active</div></div>
+        <div className="stat"><div className="n">{stats?.lead ?? 0}</div><div className="l">Leads</div></div>
+        <div className="stat"><div className="n">{stats?.onboarded ?? 0}</div><div className="l">Onboarded</div></div>
       </div>
 
       <div className="card" style={{ marginTop: 24 }}>

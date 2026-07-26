@@ -1,6 +1,25 @@
+import re
 from datetime import date, datetime
-from typing import Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+# Closed vocabularies. The DB columns are short VARCHARs, so an unchecked value
+# is both bad data and a truncation error on PostgreSQL.
+CallOutcome = Literal["connected", "no_answer", "busy", "wrong_number", "call_later"]
+OnboardingDecision = Literal["yes", "no", "follow_up"]
+PatientType = Literal["clinic", "online"]
+PatientStatus = Literal["lead", "onboarded", "active", "not_interested"]
+# Kept in step with models.LEAD_SOURCES / models.DROP_REASONS — a closed set is
+# what makes "which camp actually converts" and "why are we losing leads"
+# answerable with a GROUP BY instead of a text search.
+LeadSourceChoice = Literal[
+    "walk_in", "referral", "camp", "online_ad", "social_media", "google",
+    "existing_patient", "other",
+]
+DropReasonChoice = Literal[
+    "cost", "distance", "spouse_family", "trying_allopathy", "not_interested",
+    "unreachable", "went_elsewhere", "other",
+]
 
 
 # ---------- Auth / Registration ----------
@@ -100,6 +119,29 @@ class UserOut(BaseModel):
     role: str
     role_level: int
     is_active: bool
+    # An invited member who has not set a PIN yet is not the same thing as a
+    # deactivated one: reactivating them still leaves them unable to log in.
+    invite_pending: bool = False
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_invite_pending(cls, data):
+        # Only when validating an ORM row — dicts pass through untouched.
+        if hasattr(data, "pin_hash"):
+            return {
+                **{f: getattr(data, f) for f in cls.model_fields if hasattr(data, f)},
+                "invite_pending": data.pin_hash is None,
+            }
+        return data
+
+
+class StaffOption(BaseModel):
+    """Just enough to render an assignment drop-down — no contact details."""
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    name: str
+    role: str
+    is_active: bool
 
 
 class MeOut(UserOut):
@@ -126,12 +168,28 @@ class PinChange(BaseModel):
 
 
 # ---------- Patients ----------
+def _clean_phone(v: Optional[str]) -> Optional[str]:
+    """Accept the shapes people actually type (+91, spaces, dashes) and store
+    the bare national number. A phone identifies the patient and is the
+    tap-to-dial target, so anything that isn't a real number is rejected."""
+    if v is None:
+        return None
+    digits = re.sub(r"[\s\-()]", "", v.strip())
+    if digits.startswith("+91"):
+        digits = digits[3:]
+    elif digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    if not re.fullmatch(r"[6-9]\d{9}", digits):
+        raise ValueError("Enter a valid 10-digit Indian mobile number")
+    return digits
+
+
 class PatientCreate(BaseModel):
-    first_name: str
-    last_name: Optional[str] = None
-    gender: Optional[str] = None
+    first_name: str = Field(min_length=1, max_length=100)
+    last_name: Optional[str] = Field(default=None, max_length=100)
+    gender: Optional[Literal["male", "female", "other"]] = None
     dob: Optional[date] = None
-    age_years: Optional[int] = None
+    age_years: Optional[int] = Field(default=None, ge=0, le=120)
     phone: str
     alt_phone: Optional[str] = None
     email: Optional[str] = None
@@ -146,21 +204,30 @@ class PatientCreate(BaseModel):
     referred_by: Optional[str] = None
     assigned_doctor_id: Optional[str] = None
     assigned_telecaller_id: Optional[str] = None
-    patient_type: str = "clinic"
+    patient_type: PatientType = "clinic"
     abha_id: Optional[str] = None
     consent_recording: bool = False
-    patient_status: str = "active"  # active for walk-in; 'lead' for telecalling
+    patient_status: PatientStatus = "active"  # active for walk-in; 'lead' for telecalling
     primary_disease_id: Optional[str] = None
-    lead_source: Optional[str] = None
+    lead_source: Optional[LeadSourceChoice] = None
     lead_notes: Optional[str] = None
+
+    _phone_ok = field_validator("phone", "alt_phone")(_clean_phone)
+
+    @field_validator("dob")
+    @classmethod
+    def dob_not_future(cls, v):
+        if v and v > date.today():
+            raise ValueError("Date of birth cannot be in the future")
+        return v
 
 
 class PatientUpdate(BaseModel):
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    gender: Optional[str] = None
+    first_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    last_name: Optional[str] = Field(default=None, max_length=100)
+    gender: Optional[Literal["male", "female", "other"]] = None
     dob: Optional[date] = None
-    age_years: Optional[int] = None
+    age_years: Optional[int] = Field(default=None, ge=0, le=120)
     phone: Optional[str] = None
     alt_phone: Optional[str] = None
     email: Optional[str] = None
@@ -175,11 +242,15 @@ class PatientUpdate(BaseModel):
     referred_by: Optional[str] = None
     assigned_doctor_id: Optional[str] = None
     assigned_telecaller_id: Optional[str] = None
-    patient_type: Optional[str] = None
-    patient_status: Optional[str] = None
+    patient_type: Optional[PatientType] = None
+    patient_status: Optional[PatientStatus] = None
     primary_disease_id: Optional[str] = None
-    lead_source: Optional[str] = None
+    lead_source: Optional[LeadSourceChoice] = None
     lead_notes: Optional[str] = None
+    drop_reason: Optional[DropReasonChoice] = None
+    drop_reason_note: Optional[str] = None
+
+    _phone_ok = field_validator("phone", "alt_phone")(_clean_phone)
 
 
 class PatientOut(BaseModel):
@@ -193,15 +264,27 @@ class PatientOut(BaseModel):
     dob: Optional[date] = None
     age_years: Optional[int] = None
     phone: str
+    alt_phone: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
     city: Optional[str] = None
+    pincode: Optional[str] = None
+    blood_group: Optional[str] = None
+    allergies: Optional[str] = None
+    chronic_conditions: Optional[str] = None
+    current_medications: Optional[str] = None
+    family_history: Optional[str] = None
+    referred_by: Optional[str] = None
+    abha_id: Optional[str] = None
     assigned_doctor_id: Optional[str] = None
     assigned_telecaller_id: Optional[str] = None
     patient_type: Optional[str] = "clinic"
     patient_status: str
     primary_disease_id: Optional[str] = None
+    lead_notes: Optional[str] = None
     lead_source: Optional[str] = None
+    drop_reason: Optional[str] = None
+    drop_reason_note: Optional[str] = None
     consent_recording: bool
     created_at: datetime
 
@@ -270,6 +353,13 @@ class CaseOut(BaseModel):
     submitted_at: Optional[datetime] = None
     finalized_at: Optional[datetime] = None
     created_at: datetime
+    case_type: str = "new"
+    parent_case_id: Optional[str] = None
+    next_visit_date: Optional[date] = None
+    pdf_url: Optional[str] = None
+    outcome: Optional[str] = None
+    outcome_note: Optional[str] = None
+    outcome_recorded_at: Optional[datetime] = None
 
 
 class PrescriptionItemIn(BaseModel):
@@ -301,6 +391,15 @@ class AssessmentUpdate(BaseModel):
     assistant_comment: Optional[str] = None
     general_advice: Optional[str] = None
     items: list[PrescriptionItemIn] = []
+    # When the patient should come back. Drives the follow-up queue.
+    next_visit_date: Optional[date] = None
+
+    @field_validator("next_visit_date")
+    @classmethod
+    def not_in_the_past(cls, v):
+        if v and v < date.today():
+            raise ValueError("Next visit date cannot be in the past")
+        return v
 
 
 class ReturnCase(BaseModel):
@@ -324,6 +423,99 @@ class CaseDetailOut(CaseOut):
     prescription: Optional[PrescriptionOut] = None
     patient: Optional[PatientMiniOut] = None
     ai_mock_mode: bool = False
+    # Populated on follow-up cases so the doctor can see what was prescribed
+    # last time without loading the parent case separately — this is the
+    # information the second prescription actually turns on.
+    parent: Optional["ParentCaseOut"] = None
+
+
+class ParentCaseOut(BaseModel):
+    """Just enough of the previous case to decide the next prescription."""
+
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    case_number: Optional[str] = None
+    finalized_at: Optional[datetime] = None
+    next_visit_date: Optional[date] = None
+    chief_complaint_summary: Optional[str] = None
+    items: list[PrescriptionItemOut] = []
+    general_advice: Optional[str] = None
+
+
+# ---------- Follow-ups & outcomes ----------
+OutcomeChoice = Literal[
+    "better", "same", "worse", "aggravation_then_better", "not_assessed"
+]
+
+
+class FollowUpCreate(BaseModel):
+    """Open a follow-up visit for a finalized case."""
+
+    # Recorded against the PARENT case's prescription, not this new visit.
+    outcome: Optional[OutcomeChoice] = None
+    outcome_note: Optional[str] = None
+    # Carry the parent's complaint summary into the new case (default on — the
+    # follow-up is about the same complaint unless the doctor says otherwise).
+    carry_forward_complaint: bool = True
+
+
+class OutcomeUpdate(BaseModel):
+    outcome: OutcomeChoice
+    outcome_note: Optional[str] = None
+
+
+class DueFollowUpOut(BaseModel):
+    """A finalized case whose next visit is due and has no follow-up yet."""
+
+    case_id: str
+    case_number: Optional[str] = None
+    patient_id: str
+    patient_name: str
+    patient_phone: str
+    next_visit_date: date
+    days_overdue: int
+    chief_complaint_summary: Optional[str] = None
+    last_remedy: Optional[str] = None
+
+
+class RemedyOutcomeRow(BaseModel):
+    remedy_name: str
+    total: int
+    better: int = 0
+    same: int = 0
+    worse: int = 0
+    aggravation_then_better: int = 0
+    not_assessed: int = 0
+    # Share of assessed follow-ups that improved, 0-100. None when nothing has
+    # been assessed yet — an unmeasured remedy must not read as 0% effective.
+    improved_pct: Optional[float] = None
+
+
+class FunnelOut(BaseModel):
+    """Lead-to-retained funnel. second_visit_rate is the practice's real health metric."""
+
+    leads: int = 0
+    contacted: int = 0
+    onboarded: int = 0
+    first_visit: int = 0
+    second_visit: int = 0
+    retained: int = 0  # three or more finalized cases
+    lead_to_onboard_rate: float = 0.0
+    second_visit_rate: float = 0.0
+    avg_cases_per_patient: float = 0.0
+
+
+class LeadSourceRow(BaseModel):
+    lead_source: str
+    leads: int = 0
+    onboarded: int = 0
+    first_visit: int = 0
+    conversion_rate: float = 0.0
+
+
+class DropReasonRow(BaseModel):
+    drop_reason: str
+    count: int = 0
 
 
 class NotificationOut(BaseModel):
@@ -364,8 +556,8 @@ class CallAssignmentOut(BaseModel):
 
 class CallCreate(BaseModel):
     assignment_id: str
-    outcome: str  # connected / no_answer / busy / wrong_number / call_later
-    onboarding_decision: Optional[str] = None  # yes / no / follow_up
+    outcome: CallOutcome
+    onboarding_decision: Optional[OnboardingDecision] = None
     decision_note: Optional[str] = None
     disease_id: Optional[str] = None  # disease confirmed on this call
     reschedule_date: Optional[date] = None
@@ -437,7 +629,10 @@ class TelecallerOverviewItem(BaseModel):
     telecaller_id: str
     name: str
     total_calls: int = 0
+    total_connected: int = 0
     total_conversions: int = 0
+    # conversion_rate is conversions/connected — total_connected must travel with
+    # it, or the table reads as arithmetically wrong next to total_calls.
     conversion_rate: float = 0.0
     avg_scores: Optional[dict] = None
     trend: str = "stable"  # improving / declining / stable
@@ -450,6 +645,16 @@ class RemedyOut(BaseModel):
     name: str
     abbreviation: Optional[str] = None
     common_potencies: Optional[list] = None
+    keynotes: Optional[str] = None
+    is_custom: bool = False
+
+
+class RemedyCreate(BaseModel):
+    """A clinic-specific addition to the master list."""
+
+    name: str = Field(min_length=2, max_length=255)
+    abbreviation: Optional[str] = Field(default=None, max_length=30)
+    common_potencies: Optional[list[str]] = None
     keynotes: Optional[str] = None
 
 
@@ -573,3 +778,5 @@ class TranscriptEdit(BaseModel):
 
 
 TokenPair.model_rebuild()
+# CaseDetailOut references ParentCaseOut before it is defined.
+CaseDetailOut.model_rebuild()

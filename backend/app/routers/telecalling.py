@@ -1,6 +1,6 @@
 import os
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, UploadFile, status
@@ -15,7 +15,7 @@ from ..deps import get_current_user, has_permission, require
 from ..models import (
     Call, CallAnalysis, CallAssignment, Disease, Notification, Patient, User,
 )
-from ..reporting import ist_today
+from ..reporting import IST, ist_today
 from ..schemas import (
     CallAssignmentCreate, CallAssignmentOut, CallCreate, CallDetailOut,
     CallOut, LeadFieldsUpdate, PatientOut,
@@ -184,8 +184,11 @@ def log_call(
 
     called_at = payload.called_at or datetime.now(timezone.utc)
     if called_at.tzinfo is None:
-        called_at = called_at.replace(tzinfo=timezone.utc)
-    if called_at > datetime.now(timezone.utc):
+        # A naive timestamp is the telecaller's own wall clock, which is IST —
+        # reading it as UTC would put every call 5:30 into the "future".
+        called_at = called_at.replace(tzinfo=IST)
+    # A minute of slack absorbs clock skew between the phone and the server.
+    if called_at > datetime.now(timezone.utc) + timedelta(minutes=1):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "called_at cannot be in the future")
 
     call = Call(

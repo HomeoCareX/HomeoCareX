@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, apiError } from "../api/client";
 import { BrandLoader } from "../components/BrandLoader";
-import type { CallSummary, Disease, Patient, User } from "../api/types";
+import { diseaseLabel, type CallSummary, type Disease, type Patient, type StaffOption } from "../api/types";
 import { OUTCOME_LABELS } from "../api/types";
 
 const OUTCOMES = ["connected", "no_answer", "busy", "wrong_number", "call_later"];
@@ -14,7 +14,7 @@ export default function LeadDetail() {
   const assignmentId = params.get("assignment");
   const qc = useQueryClient();
 
-  const { data: patient, isLoading } = useQuery({
+  const { data: patient, isLoading, error } = useQuery({
     queryKey: ["patient", patientId],
     queryFn: async () => (await api.get<Patient>(`/v1/patients/${patientId}`)).data,
   });
@@ -28,11 +28,20 @@ export default function LeadDetail() {
     queryFn: async () => (await api.get<Disease[]>("/v1/diseases")).data,
   });
   const { data: staff = [] } = useQuery({
-    queryKey: ["staff"],
-    queryFn: async () => (await api.get<User[]>("/v1/staff")).data,
+    queryKey: ["staff-assignable"],
+    queryFn: async () => (await api.get<StaffOption[]>("/v1/staff/assignable")).data,
   });
 
-  if (isLoading || !patient) return <BrandLoader message="Loading lead…" />;
+  if (isLoading) return <BrandLoader message="Loading lead…" />;
+  // Without this the spinner never stops when the request fails.
+  if (error || !patient)
+    return (
+      <div className="empty">
+        {error ? apiError(error) : "Lead not found."}
+        <br />
+        <Link to="/my-calls">← Back to today's calls</Link>
+      </div>
+    );
 
   return (
     <>
@@ -76,7 +85,7 @@ export default function LeadDetail() {
   );
 }
 
-function LeadFieldsCard({ patient, diseases, staff, onSaved }: { patient: Patient; diseases: Disease[]; staff: User[]; onSaved: () => void }) {
+function LeadFieldsCard({ patient, diseases, staff, onSaved }: { patient: Patient; diseases: Disease[]; staff: StaffOption[]; onSaved: () => void }) {
   const [address, setAddress] = useState(patient.address ?? "");
   const [diseaseId, setDiseaseId] = useState(patient.primary_disease_id ?? "");
   const [err, setErr] = useState("");
@@ -104,7 +113,7 @@ function LeadFieldsCard({ patient, diseases, staff, onSaved }: { patient: Patien
           <label>Complaint / disease</label>
           <select className="input" value={diseaseId} onChange={(e) => setDiseaseId(e.target.value)}>
             <option value="">— select —</option>
-            {diseases.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            {diseases.map((d) => <option key={d.id} value={d.id}>{diseaseLabel(d)}</option>)}
           </select>
         </div>
       </div>

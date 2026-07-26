@@ -8,6 +8,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     SmallInteger,
     String,
@@ -102,6 +103,10 @@ class Patient(Base, TimestampMixin):
     __tablename__ = "patients"
     __table_args__ = (
         UniqueConstraint("clinic_id", "patient_code", name="uq_patient_code"),
+        # The patient list and every funnel/stats query filters on exactly this
+        # pair; without it they degrade to a full scan as the clinic grows.
+        Index("ix_patient_clinic_status", "clinic_id", "patient_status"),
+        Index("ix_patient_clinic_phone", "clinic_id", "phone"),
     )
     id: Mapped[str] = mapped_column(GUID, primary_key=True, default=gen_uuid)
     clinic_id: Mapped[str] = mapped_column(GUID, ForeignKey("clinics.id"), nullable=False)
@@ -131,9 +136,38 @@ class Patient(Base, TimestampMixin):
     photo_url: Mapped[Optional[str]] = mapped_column(Text)
     patient_status: Mapped[str] = mapped_column(String(15), nullable=False, default="lead")
     primary_disease_id: Mapped[Optional[str]] = mapped_column(GUID, ForeignKey("diseases.id"))
-    lead_source: Mapped[Optional[str]] = mapped_column(String(30))
+    lead_source: Mapped[Optional[str]] = mapped_column(String(30), index=True)
     lead_notes: Mapped[Optional[str]] = mapped_column(Text)
+    # Why a lead did not convert, from a fixed taxonomy — free text here would
+    # make the "what should we fix" report unanswerable. See DROP_REASONS.
+    drop_reason: Mapped[Optional[str]] = mapped_column(String(30), index=True)
+    drop_reason_note: Mapped[Optional[str]] = mapped_column(Text)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+# Fixed taxonomy so "why are we losing leads" is a group-by, not a text search.
+DROP_REASONS = (
+    "cost",
+    "distance",
+    "spouse_family",
+    "trying_allopathy",
+    "not_interested",
+    "unreachable",
+    "went_elsewhere",
+    "other",
+)
+
+# Where the lead came from — used by the lead-source ROI report.
+LEAD_SOURCES = (
+    "walk_in",
+    "referral",
+    "camp",
+    "online_ad",
+    "social_media",
+    "google",
+    "existing_patient",
+    "other",
+)
 
 
 class OtpCode(Base, TimestampMixin):
@@ -164,7 +198,7 @@ class Case(Base, TimestampMixin):
     patient_id: Mapped[str] = mapped_column(GUID, ForeignKey("patients.id"), nullable=False)
     case_number: Mapped[Optional[str]] = mapped_column(String(30))
     case_type: Mapped[str] = mapped_column(String(20), nullable=False, default="new")
-    parent_case_id: Mapped[Optional[str]] = mapped_column(GUID, ForeignKey("cases.id"))
+    parent_case_id: Mapped[Optional[str]] = mapped_column(GUID, ForeignKey("cases.id"), index=True)
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="draft")
     taken_by: Mapped[str] = mapped_column(GUID, ForeignKey("users.id"), nullable=False)
     reviewed_by: Mapped[Optional[str]] = mapped_column(GUID, ForeignKey("users.id"))
@@ -176,6 +210,35 @@ class Case(Base, TimestampMixin):
     version: Mapped[int] = mapped_column(SmallInteger, default=1)
     submitted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     finalized_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+    # --- Follow-up engine -------------------------------------------------
+    # When the doctor wants this patient back. Drives the "due for follow-up"
+    # queue and the reminder job; set while writing the prescription.
+    next_visit_date: Mapped[Optional[Date]] = mapped_column(Date, index=True)
+    # Generated on approval, relative to settings.media_dir.
+    pdf_url: Mapped[Optional[str]] = mapped_column(Text)
+
+    # --- Outcome tracking -------------------------------------------------
+    # Recorded on a FOLLOW-UP case and describes how the patient responded to
+    # the PARENT case's prescription. One of OUTCOME_CHOICES. This is the
+    # training signal that makes remedy analytics possible, so it lives on the
+    # case rather than in a free-text note.
+    outcome: Mapped[Optional[str]] = mapped_column(String(30), index=True)
+    outcome_note: Mapped[Optional[str]] = mapped_column(Text)
+    outcome_recorded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    outcome_recorded_by: Mapped[Optional[str]] = mapped_column(GUID, ForeignKey("users.id"))
+
+
+# better / same / worse / aggravation-then-better, per Kent's observations on
+# the second prescription. `not_assessed` keeps "we asked and could not tell"
+# distinguishable from "nobody asked" (NULL).
+OUTCOME_CHOICES = (
+    "better",
+    "same",
+    "worse",
+    "aggravation_then_better",
+    "not_assessed",
+)
 
 
 class CaseMedia(Base, TimestampMixin):
@@ -261,6 +324,7 @@ class CallAssignment(Base, TimestampMixin):
     __tablename__ = "call_assignments"
     __table_args__ = (
         UniqueConstraint("patient_id", "telecaller_id", "call_date", name="uq_call_assignment"),
+        Index("ix_assignment_tc_date_status", "telecaller_id", "call_date", "status"),
     )
     id: Mapped[str] = mapped_column(GUID, primary_key=True, default=gen_uuid)
     clinic_id: Mapped[str] = mapped_column(GUID, ForeignKey("clinics.id"), nullable=False)
@@ -275,6 +339,11 @@ class CallAssignment(Base, TimestampMixin):
 
 class Call(Base, TimestampMixin):
     __tablename__ = "calls"
+    __table_args__ = (
+        # Every report window is "this telecaller, called_at between X and Y".
+        Index("ix_call_tc_called_at", "telecaller_id", "called_at"),
+        Index("ix_call_clinic_called_at", "clinic_id", "called_at"),
+    )
     id: Mapped[str] = mapped_column(GUID, primary_key=True, default=gen_uuid)
     clinic_id: Mapped[str] = mapped_column(GUID, ForeignKey("clinics.id"), nullable=False)
     assignment_id: Mapped[str] = mapped_column(GUID, ForeignKey("call_assignments.id"), nullable=False)
@@ -313,7 +382,7 @@ class CallAnalysis(Base, TimestampMixin):
 class CaseStatusHistory(Base):
     __tablename__ = "case_status_history"
     id: Mapped[str] = mapped_column(GUID, primary_key=True, default=gen_uuid)
-    case_id: Mapped[str] = mapped_column(GUID, ForeignKey("cases.id"), nullable=False)
+    case_id: Mapped[str] = mapped_column(GUID, ForeignKey("cases.id"), nullable=False, index=True)
     from_status: Mapped[Optional[str]] = mapped_column(String(20))
     to_status: Mapped[str] = mapped_column(String(20), nullable=False)
     changed_by: Mapped[str] = mapped_column(GUID, ForeignKey("users.id"), nullable=False)
@@ -323,6 +392,10 @@ class CaseStatusHistory(Base):
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
+    __table_args__ = (
+        Index("ix_audit_clinic_created", "clinic_id", "created_at"),
+        Index("ix_audit_entity", "entity_type", "entity_id"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     clinic_id: Mapped[Optional[str]] = mapped_column(GUID, ForeignKey("clinics.id"))
     user_id: Mapped[Optional[str]] = mapped_column(GUID, ForeignKey("users.id"))
