@@ -53,6 +53,8 @@ history stays attached forever.
 - **Patient type** drives the assignment form: `clinic` → *Assign Doctor*; `online` → *Assign Telecaller* (and auto-creates today's call assignment).
 - Status lifecycle: `lead → onboarded → active` / `not_interested`.
 - Search by name / phone / code; disease master drop-down (20 seeded, Gujarati labels, clinic-extendable).
+- Patient list filters by status (All / Active / Leads / Onboarded / Not interested) and shows the match count.
+- **Export CSV** downloads the currently filtered list (UTF-8 BOM so Excel renders Gujarati names).
 - **Timeline** merges consultations and telecalls, newest first; receptionists see cases only.
 
 ---

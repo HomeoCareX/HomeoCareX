@@ -5,25 +5,64 @@ import { api, apiError } from "../api/client";
 import { BrandLoader } from "../components/BrandLoader";
 import type { Disease, Patient, User } from "../api/types";
 
+// The API caps `limit` at 200; ask for the max so the list and its CSV export
+// aren't silently trimmed to the 50-row default.
+const PAGE_LIMIT = 200;
+
+const STATUS_TABS = [
+  { key: "", label: "All" },
+  { key: "active", label: "Active" },
+  { key: "lead", label: "Leads" },
+  { key: "onboarded", label: "Onboarded" },
+  { key: "not_interested", label: "Not interested" },
+];
+
 export default function Patients() {
   const [q, setQ] = useState("");
+  const [statusTab, setStatusTab] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const qc = useQueryClient();
 
   const { data: patients = [], isLoading } = useQuery({
-    queryKey: ["patients", q],
-    queryFn: async () => (await api.get<Patient[]>("/v1/patients", { params: { q: q || undefined } })).data,
+    queryKey: ["patients", q, statusTab],
+    queryFn: async () =>
+      (await api.get<Patient[]>("/v1/patients", {
+        params: { q: q || undefined, status: statusTab || undefined, limit: PAGE_LIMIT },
+      })).data,
   });
 
   return (
     <>
       <div className="topbar">
         <h1 className="h1">Patients</h1>
-        <button className="btn" onClick={() => setShowAdd(true)}>+ Add patient</button>
+        <div style={{ display: "flex", gap: 10 }}>
+          <button className="btn secondary" disabled={patients.length === 0}
+            onClick={() => downloadCsv(patients, csvFilename(statusTab))}>
+            ⬇ Export CSV
+          </button>
+          <button className="btn" onClick={() => setShowAdd(true)}>+ Add patient</button>
+        </div>
+      </div>
+
+      <div className="tabs">
+        {STATUS_TABS.map((t) => (
+          <button key={t.key} className={`tab-btn ${statusTab === t.key ? "active" : ""}`}
+            onClick={() => setStatusTab(t.key)}>
+            {t.label}
+          </button>
+        ))}
       </div>
 
       <div className="toolbar">
         <input className="input" placeholder="Search name, phone or code…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <span className="spacer" />
+        {!isLoading && (
+          <span className="muted">
+            {patients.length === PAGE_LIMIT
+              ? `First ${PAGE_LIMIT} — narrow the search to see the rest`
+              : `${patients.length} ${patients.length === 1 ? "patient" : "patients"}`}
+          </span>
+        )}
       </div>
 
       <div className="card">
@@ -61,6 +100,46 @@ export default function Patients() {
       )}
     </>
   );
+}
+
+const CSV_COLUMNS: { header: string; value: (p: Patient) => unknown }[] = [
+  { header: "Patient code", value: (p) => p.patient_code },
+  { header: "First name", value: (p) => p.first_name },
+  { header: "Last name", value: (p) => p.last_name },
+  { header: "Phone", value: (p) => p.phone },
+  { header: "Age", value: (p) => p.age_years },
+  { header: "Gender", value: (p) => p.gender },
+  { header: "City", value: (p) => p.city },
+  { header: "Type", value: (p) => p.patient_type },
+  { header: "Status", value: (p) => p.patient_status },
+  { header: "Registered", value: (p) => p.created_at?.slice(0, 10) },
+];
+
+function csvCell(v: unknown): string {
+  const s = v === null || v === undefined ? "" : String(v);
+  // Leading =/+/-/@ would be read as a formula by Excel — prefix with a quote.
+  const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+  return /["\n,]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+
+function csvFilename(statusTab: string): string {
+  const today = new Date().toISOString().slice(0, 10);
+  return `patients-${statusTab || "all"}-${today}.csv`;
+}
+
+function downloadCsv(rows: Patient[], filename: string) {
+  const lines = [
+    CSV_COLUMNS.map((c) => csvCell(c.header)).join(","),
+    ...rows.map((p) => CSV_COLUMNS.map((c) => csvCell(c.value(p))).join(",")),
+  ];
+  // BOM so Excel opens Gujarati names in UTF-8.
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
