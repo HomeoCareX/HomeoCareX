@@ -46,7 +46,7 @@ def _clinic_with_team(client):
 
 def _add_lead(client, rec, name, phone, disease_id=None):
     body = {"first_name": name, "phone": phone, "age_years": 33,
-            "patient_type": "online", "lead_source": "phone_enquiry"}
+            "patient_type": "online", "lead_source": "other"}
     if disease_id:
         body["primary_disease_id"] = disease_id
     r = client.post("/v1/patients", headers=rec["h"], json=body)

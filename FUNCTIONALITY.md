@@ -69,11 +69,13 @@ history stays attached forever.
 | AI analysis | Chief complaint, clinical analysis, remedy suggestions, rubrics, miasm |
 | Assessment | Assistant's comment + structured prescription (remedy, potency, dose form, quantity, frequency, duration, instructions) |
 | Submit | → main doctor's queue, doctor notified |
-| Review | Approve (case number `SHC-C-2026-00001`, Rx marked approved, assistant notified) or Return with feedback |
+| Review | Approve (case number `SHC-C-2026-00001`, Rx marked approved, assistant notified, **prescription PDF generated**) or Return with feedback |
 | Reprocess | Re-runs AI on the latest recording after a failure |
 
 States: `draft → processing → ai_ready → in_assessment → submitted → returned → finalized` (+ `failed`).
 Without `GROQ_API_KEY` the AI layer returns clearly-labelled mock output so the whole flow runs offline.
+
+**Prescription PDF** — On case approval, a print-ready prescription PDF is generated locally using ReportLab. It is saved in the case's media directory (`media/<clinic_id>/<case_id>/prescription.pdf`), its path is stored in `cases.pdf_url`, and it can be downloaded via `/v1/cases/{case_id}/prescription.pdf`. It includes support for Noto Sans Gujarati/Devanagari Unicode fonts with Helvetica fallback.
 
 ---
 
@@ -137,6 +139,8 @@ Sundays skipped. Runs missed while the server was down are replayed at startup (
 
 - **Notifications** — in-app bell: case submitted / approved / returned, lead onboarded, daily & weekly report ready, evening digest. Read / read-all / unread-count.
 - **Profile** — edit details, change PIN, upload/remove photo.
+- **AI Settings & prompt-template editor** — Main doctor only (`settings.manage` permission). Manage clinic profile, AI configuration (output language, max regenerations, RAG settings, model tier, monthly token budget), and default/active prompt templates.
+- **Audit trail viewer** — Read-only, clinic-scoped audit trail (viewable via `GET /v1/audit` for users with `audit.view` permission). Actions like `CREATE` and `UPDATE` are logged automatically with snapshots and diffs.
 - **Role-aware navigation** — each role only sees the screens it can use.
 - **Offline-tolerant AI** — no API key → labelled mock output, so every flow is demoable and testable.
 
@@ -147,10 +151,15 @@ Sundays skipped. Runs missed while the server was down are replayed at startup (
 `/v1/auth/*` register-clinic · clinics-for-phone · otp/send · otp/verify · pin/set · login · refresh
 `/v1/staff*` list · invite · accept-invite · update · `/v1/roles/permissions` (get/put)
 `/v1/patients*` CRUD · search · `/calls` · `/cases` · `/timeline` · `/v1/diseases`
-`/v1/cases/*` queue · get · media (+file) · reprocess · assessment · submit · approve · return
+`/v1/cases/*` queue · get · media (+file) · reprocess · assessment · submit · approve · return · `{case_id}/prescription.pdf` (download PDF)
 `/v1/call-assignments` create/list/patch · `/v1/my/calls` · `/v1/leads/{id}` · `/v1/calls` (+recording, +file)
 `/v1/my/reports` · `/v1/my/reports/{id}` · `/v1/my/metrics` · `/v1/reports/digests` · `/v1/reports/run`
 `/v1/telecallers/overview` · `/v1/telecallers/{id}/reports` · `/v1/telecallers/{id}/metrics` · `/v1/clinic/conversion-chart`
+`/v1/analytics/*` funnel · lead-sources · drop-reasons · remedy-outcomes
+`/v1/ai/*` settings (get/put) · prompt-templates (CRUD/toggle)
+`/v1/clinic` (get/put clinic profile)
+`/v1/audit` (get audit logs)
+`/v1/remedies` (get remedies list)
 `/v1/notifications*` · `/v1/me*` · `/health`
 
 ---
@@ -170,7 +179,4 @@ analyses and generated reports. Prints all logins (PIN `1234`). Refuses to run o
 
 ## 11. Not yet implemented
 
-AI Settings / prompt-template editor (§7.1B) · knowledge-base RAG with citations (§7.1A) ·
-analysis refine-and-regenerate loop (§7.1C) · case PDF + WhatsApp sharing · appointments & queue ·
-billing · audit-log viewer (`audit_log` is modelled but nothing writes to it) · Alembic migrations
-(currently `create_all` + an additive dev auto-migrate).
+knowledge-base RAG with citations (§7.1A) · analysis refine-and-regenerate loop (§7.1C) · WhatsApp sharing (prescription PDF is generated but not automatically shared) · appointments & queue · billing · Alembic migrations (currently `create_all` + an additive dev auto-migrate).

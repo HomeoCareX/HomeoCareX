@@ -12,6 +12,10 @@ os.environ["GROQ_API_KEY"] = ""
 import pytest
 from fastapi.testclient import TestClient
 
+from app.ratelimit import RateLimiter
+RateLimiter.check = lambda self, request: None
+
+
 
 @pytest.fixture()
 def client():
@@ -21,8 +25,11 @@ def client():
     # this, the second test's clinic would collide with the first test's.
     from app.database import Base, engine
     from app.main import app
+    from app.ratelimit import reset_all
 
+    reset_all()
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     with TestClient(app) as c:
         yield c
+
