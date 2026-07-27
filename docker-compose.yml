@@ -1,0 +1,48 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: homeoclinic-backend
+    ports:
+      - "8010:8010"
+    volumes:
+      # Bind mount code for hot reloading
+      - ./backend/app:/app/app
+      - ./backend/scripts:/app/scripts
+      # Persistent volumes for DB and media uploads
+      - sqlite-data:/app/data
+      - media-data:/app/media
+    environment:
+      - DATABASE_URL=sqlite:////app/data/homeoclinic.db
+      - MEDIA_DIR=/app/media
+      - OTP_DEV_MODE=true
+      - SCHEDULER_ENABLED=true
+      # Provide your Groq API key here to enable real AI transcripts & coaching
+      - GROQ_API_KEY=
+      - GROQ_TRANSCRIBE_MODEL=whisper-large-v3
+      - GROQ_ANALYSIS_MODEL=llama-3.3-70b-versatile
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: homeoclinic-frontend
+    ports:
+      - "5173:5173"
+    volumes:
+      # Bind mount source code for Hot Module Replacement (HMR)
+      - ./frontend/src:/app/src
+      # Prevent container node_modules from being overwritten by local host
+      - /app/node_modules
+    environment:
+      # Proxy all API requests to the backend service container
+      - VITE_BACKEND_URL=http://backend:8010
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  sqlite-data:
+  media-data:
