@@ -338,3 +338,45 @@ export interface StaffOption {
 export function diseaseLabel(d: Disease): string {
   return d.name_gu ? d.name + " — " + d.name_gu : d.name;
 }
+
+// ---------- Settings ----------
+export interface Clinic {
+  id: string;
+  name: string;
+  phone: string;
+  email?: string | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  pincode?: string | null;
+  registration_no?: string | null;
+  case_prefix: string;
+  subscription_plan: string;
+}
+
+export interface Remedy {
+  id: string;
+  name: string;
+  abbreviation?: string | null;
+  common_potencies?: string[] | null;
+  keynotes?: string | null;
+}
+
+export interface AiPromptTemplate {
+  id: string;
+  name: string;
+  prompt_type: string;
+  content: string;
+  is_default: boolean;
+  is_active: boolean;
+  version: number;
+}
+
+export interface AiSettings {
+  output_language: string;
+  max_regenerations: number;
+  rag_enabled: boolean;
+  rag_top_k: number;
+  model_tier: string;
+  monthly_token_budget?: number | null;
+}

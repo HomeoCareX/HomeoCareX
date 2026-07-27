@@ -11,11 +11,10 @@ its own counters, so N workers allow N×limit. It raises the cost of a brute
 force by orders of magnitude, which is the point. Swap the backend for Redis
 when the deployment grows past one box; `_Bucket` is the only thing to replace.
 """
-from __future__ import annotations
-
 import threading
 import time
 from dataclasses import dataclass, field
+from typing import Dict
 
 from fastapi import HTTPException, Request, status
 
@@ -28,14 +27,14 @@ class _Bucket:
     hits: int = 0
 
 
-@dataclass
+@dataclass(eq=False)
 class RateLimiter:
     """Allow `limit` requests per `window_seconds` per key."""
 
     limit: int
     window_seconds: int
     name: str = "requests"
-    _buckets: dict[str, _Bucket] = field(default_factory=dict)
+    _buckets: Dict[str, _Bucket] = field(default_factory=dict)
     _lock: threading.Lock = field(default_factory=threading.Lock)
     # Sweep stale buckets occasionally so a long-lived process that has seen
     # many distinct IPs does not hold them all forever.

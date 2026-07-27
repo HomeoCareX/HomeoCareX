@@ -3,23 +3,21 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 
+import bcrypt
 import jwt
-from passlib.context import CryptContext
 
 from .config import settings
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
-
-# ---- PIN hashing (bcrypt/argon2, per NFR §8) ----
+# ---- PIN hashing (bcrypt, per NFR §8) ----
 def hash_pin(pin: str) -> str:
-    return pwd_context.hash(pin)
+    return bcrypt.hashpw(pin.encode(), bcrypt.gensalt()).decode()
 
 
 def verify_pin(pin: str, pin_hash: str) -> bool:
     if not pin_hash:
         return False
-    return pwd_context.verify(pin, pin_hash)
+    return bcrypt.checkpw(pin.encode(), pin_hash.encode())
 
 
 # ---- OTP ----

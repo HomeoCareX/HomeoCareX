@@ -2,6 +2,7 @@ import logging
 import os
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from typing import Optional
 
 from fastapi import (
     APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request,
@@ -18,14 +19,15 @@ from ..config import settings
 from ..database import SessionLocal, get_db
 from ..deps import get_current_user, has_permission, require
 from ..models import (
-    Analysis, Case, CaseMedia, CaseStatusHistory, Clinic, Notification,
-    Patient, Prescription, PrescriptionItem, Transcript, User,
+    Analysis, AuditLog, Case, CaseMedia, CaseStatusHistory, Clinic,
+    Notification, Patient, Prescription, PrescriptionItem, Transcript, User,
 )
 from ..pdf import prescription_pdf_path, render_prescription_pdf
 from ..schemas import (
-    AssessmentUpdate, CaseDetailOut, CaseMediaOut, CaseOut, CaseStatusHistoryOut,
-    DueFollowUpOut, FollowUpCreate, OutcomeUpdate, ParentCaseOut, PatientMiniOut,
-    PrescriptionItemOut, PrescriptionOut, ReturnCase,
+    AnalysisFeedback, AnalysisOut, AssessmentUpdate, CaseDetailOut, CaseMediaOut,
+    CaseOut, CaseStatusHistoryOut, DueFollowUpOut, FollowUpCreate, OutcomeUpdate,
+    ParentCaseOut, PatientMiniOut, PrescriptionItemOut, PrescriptionOut,
+    RefineRequest, ReturnCase, TranscriptEdit,
 )
 
 log = logging.getLogger(__name__)
@@ -86,7 +88,7 @@ def _prescription_items(db: Session, prescription_id: str) -> list[PrescriptionI
     ).all())
 
 
-def _parent_summary(db: Session, parent_case_id: str) -> ParentCaseOut | None:
+def _parent_summary(db: Session, parent_case_id: str) -> Optional[ParentCaseOut]:
     """What was prescribed last time — the input to the second prescription."""
     parent = db.get(Case, parent_case_id)
     if not parent:
@@ -453,7 +455,7 @@ def approve_case(
     return _to_detail(db, case)
 
 
-def _build_prescription_pdf(db: Session, case: Case) -> str | None:
+def _build_prescription_pdf(db: Session, case: Case) -> Optional[str]:
     """Render the approved Rx to disk and store the path on the case."""
     prescription = db.scalar(select(Prescription).where(Prescription.case_id == case.id))
     if not prescription:
@@ -472,7 +474,7 @@ def _build_prescription_pdf(db: Session, case: Case) -> str | None:
     return path
 
 
-def _try_build_pdf(db: Session, case: Case) -> str | None:
+def _try_build_pdf(db: Session, case: Case) -> Optional[str]:
     try:
         path = _build_prescription_pdf(db, case)
         db.commit()
@@ -707,3 +709,150 @@ def record_outcome(
     db.commit()
     db.refresh(case)
     return _to_detail(db, case)
+
+
+# ---------- Transcript editing (version 0 = AI original) ----------
+@router.patch("/cases/{case_id}/transcript")
+def edit_transcript(
+    case_id: str, payload: TranscriptEdit, request: Request,
+    user: User = Depends(require("case.assess")), db: Session = Depends(get_db),
+):
+    case = db.get(Case, case_id)
+    if not case or case.clinic_id != user.clinic_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Case not found")
+    latest = db.scalar(
+        select(Transcript).where(Transcript.case_id == case_id)
+        .order_by(Transcript.version.desc())
+    )
+    if not latest:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No transcript to edit")
+    new_version = latest.version + 1
+    db.add(Transcript(
+        case_id=case_id, version=new_version, language=latest.language,
+        content=payload.content, segments=latest.segments,
+        ai_model=latest.ai_model,
+    ))
+    record(db, user, "transcript", case_id, UPDATE,
+           diff={"version": [latest.version, new_version]}, request=request)
+    db.commit()
+    return {"version": new_version}
+
+
+# ---------- Analysis refinement loop ----------
+@router.post("/cases/{case_id}/analysis/refine", status_code=202)
+def refine_analysis(
+    case_id: str, payload: RefineRequest, background_tasks: BackgroundTasks,
+    user: User = Depends(require("case.assess")), db: Session = Depends(get_db),
+):
+    case = db.get(Case, case_id)
+    if not case or case.clinic_id != user.clinic_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Case not found")
+    current = db.scalar(
+        select(Analysis).where(Analysis.case_id == case_id, Analysis.is_selected.is_(True))
+    )
+    if not current:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No analysis to refine")
+    max_version = db.scalar(
+        select(func.max(Analysis.version)).where(Analysis.case_id == case_id)
+    ) or 0
+    if max_version >= 5:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Maximum 5 regenerations per case")
+
+    transcript = db.scalar(
+        select(Transcript).where(Transcript.case_id == case_id)
+        .order_by(Transcript.version.desc())
+    )
+    patient = db.get(Patient, case.patient_id)
+
+    new_version = max_version + 1
+    background_tasks.add_task(
+        _refine_analysis, case_id, current.id, new_version,
+        payload.instruction, transcript.content if transcript else "",
+        current.clinical_analysis or "", current.remedy_suggestions or "",
+        f"{patient.first_name} {patient.last_name or ''}".strip() if patient else "patient",
+        patient.age_years if patient else None,
+        patient.gender if patient else None,
+    )
+    return {"version": new_version, "status": "refining"}
+
+
+def _refine_analysis(
+    case_id: str, parent_id: str, version: int, instruction: str,
+    transcript: str, prev_analysis: str, prev_remedies: str,
+    patient_name: str, age, gender: str,
+):
+    db = SessionLocal()
+    try:
+        refined_transcript = (
+            f"{transcript}\n\n"
+            f"--- Previous analysis ---\n{prev_analysis}\n\n"
+            f"--- Previous remedy suggestions ---\n{prev_remedies}\n\n"
+            f"--- Doctor's refinement instruction ---\n{instruction}"
+        )
+        a = analyze_transcript(refined_transcript, patient_name, age, gender)
+        for row in db.scalars(
+            select(Analysis).where(Analysis.case_id == case_id, Analysis.is_selected.is_(True))
+        ).all():
+            row.is_selected = False
+        db.add(Analysis(
+            case_id=case_id, version=version, parent_analysis_id=parent_id,
+            refinement_instruction=instruction, is_selected=True,
+            clinical_analysis=a.get("clinical_analysis"),
+            remedy_suggestions=a.get("remedy_suggestions"),
+            rubrics=a.get("rubrics"), miasm=a.get("miasm"),
+            raw_response=a.get("raw_response"), ai_model=a.get("ai_model"),
+        ))
+        db.commit()
+    finally:
+        db.close()
+
+
+@router.post("/cases/{case_id}/analysis/{version}/select")
+def select_analysis_version(
+    case_id: str, version: int,
+    user: User = Depends(require("case.assess")), db: Session = Depends(get_db),
+):
+    case = db.get(Case, case_id)
+    if not case or case.clinic_id != user.clinic_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Case not found")
+    target = db.scalar(
+        select(Analysis).where(Analysis.case_id == case_id, Analysis.version == version)
+    )
+    if not target:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Analysis version not found")
+    for row in db.scalars(
+        select(Analysis).where(Analysis.case_id == case_id, Analysis.is_selected.is_(True))
+    ).all():
+        row.is_selected = False
+    target.is_selected = True
+    db.commit()
+    return {"selected_version": version}
+
+
+@router.post("/cases/{case_id}/analysis/{version}/feedback")
+def analysis_feedback(
+    case_id: str, version: int, payload: AnalysisFeedback,
+    user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    case = db.get(Case, case_id)
+    if not case or case.clinic_id != user.clinic_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Case not found")
+    target = db.scalar(
+        select(Analysis).where(Analysis.case_id == case_id, Analysis.version == version)
+    )
+    if not target:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Analysis version not found")
+    return {"ok": True}
+
+
+@router.get("/cases/{case_id}/analyses")
+def list_analyses(
+    case_id: str, user: User = Depends(get_current_user), db: Session = Depends(get_db),
+):
+    case = db.get(Case, case_id)
+    if not case or case.clinic_id != user.clinic_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Case not found")
+    rows = db.scalars(
+        select(Analysis).where(Analysis.case_id == case_id).order_by(Analysis.version)
+    ).all()
+    return [AnalysisOut.model_validate(r) for r in rows]
