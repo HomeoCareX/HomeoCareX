@@ -1,11 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, apiError } from "../api/client";
 import { BrandLoader } from "../components/BrandLoader";
 import {
   CASE_STATUS_LABELS, DOSE_FORMS, FREQUENCIES, POTENCIES,
-  type CaseDetail as CaseDetailT, type Patient, type PrescriptionItem,
+  type CaseDetail as CaseDetailT, type Patient, type PrescriptionItem, type Remedy,
 } from "../api/types";
 import { useAuth } from "../store/auth";
 
@@ -242,7 +242,7 @@ function AssessmentEditor({ caseId, kase }: { caseId: string; kase: CaseDetailT 
         </div>
         {items.map((it, i) => (
           <div className="rx-row" key={i}>
-            <input className="input" value={it.remedy_name} onChange={(e) => updateItem(i, { remedy_name: e.target.value })} placeholder="e.g. Gelsemium" />
+            <RemedyAutocomplete value={it.remedy_name} onChange={(name) => updateItem(i, { remedy_name: name })} />
             <select className="input" value={it.potency ?? ""} onChange={(e) => updateItem(i, { potency: e.target.value })}>
               {POTENCIES.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
@@ -352,7 +352,47 @@ function ReviewActions({ caseId, onDone }: { caseId: string; onDone: () => void 
   );
 }
 
-// Minimal markdown-ish renderer: headings, bold, bullet lists — no external deps.
+function RemedyAutocomplete({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const [q, setQ] = useState(value);
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const { data: suggestions = [] } = useQuery({
+    queryKey: ["remedies", q],
+    queryFn: async () => (await api.get<Remedy[]>(`/v1/remedies?q=${encodeURIComponent(q)}`)).data,
+    enabled: q.length >= 2 && open,
+    staleTime: 30_000,
+  });
+
+  useEffect(() => { setQ(value); }, [value]);
+  useEffect(() => {
+    const handler = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, []);
+
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <input className="input" value={q} placeholder="e.g. Gelsemium"
+        onChange={(e) => { setQ(e.target.value); onChange(e.target.value); setOpen(true); }}
+        onFocus={() => q.length >= 2 && setOpen(true)} />
+      {open && suggestions.length > 0 && (
+        <div style={{
+          position: "absolute", top: "100%", left: 0, right: 0, zIndex: 10,
+          background: "var(--card-bg, #fff)", border: "1px solid var(--line)", borderRadius: 6,
+          maxHeight: 180, overflowY: "auto", boxShadow: "0 4px 12px rgba(0,0,0,.12)",
+        }}>
+          {suggestions.map((r) => (
+            <div key={r.id} style={{ padding: "6px 10px", cursor: "pointer" }}
+              onMouseDown={() => { onChange(r.name); setQ(r.name); setOpen(false); }}>
+              <b>{r.name}</b> {r.abbreviation && <span className="muted">({r.abbreviation})</span>}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MarkdownBlock({ text }: { text?: string | null }) {
   if (!text) return <p className="muted">—</p>;
   const lines = text.split("\n");

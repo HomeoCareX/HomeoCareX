@@ -18,6 +18,7 @@ import Patients from "./pages/Patients";
 import Profile from "./pages/Profile";
 import Register from "./pages/Register";
 import Reports from "./pages/Reports";
+import Settings from "./pages/Settings";
 import Staff from "./pages/Staff";
 import TelecallerOverview from "./pages/TelecallerOverview";
 import { useAuth } from "./store/auth";
@@ -53,6 +54,7 @@ export default function App() {
       <Route path="/reports" element={<Protected><Reports /></Protected>} />
       <Route path="/my-growth" element={<Protected><MyGrowth /></Protected>} />
       <Route path="/telecallers" element={<Protected><TelecallerOverview /></Protected>} />
+      <Route path="/settings" element={<Protected><Settings /></Protected>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

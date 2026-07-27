@@ -52,10 +52,6 @@ def transcribe_audio(file_path: str) -> dict:
     client = Groq(api_key=settings.groq_api_key)
     try:
         with open(file_path, "rb") as f:
-            # No `language` hint: consultations switch between Gujarati, Hindi and
-            # English mid-sentence, so we let Whisper auto-detect and transcribe each
-            # in its native script rather than force-transliterating everything to
-            # Gujarati (which garbles non-Gujarati speech — see ai.py history).
             resp = client.audio.transcriptions.create(
                 file=f,
                 model=settings.groq_transcribe_model,
@@ -102,20 +98,20 @@ def analyze_transcript(transcript_text: str, patient_name: str, age, gender: str
     """Returns {chief_complaint_summary, clinical_analysis, remedy_suggestions, rubrics, miasm, ai_model, raw_response}."""
     if not ai_configured():
         return {
-            "chief_complaint_summary": "Cold with headache and evening fever (3 days)",
+            "chief_complaint_summary": "શરદી, માથાનો દુખાવો અને સાંજનો તાવ (૩ દિવસ)",
             "clinical_analysis": (
-                "**Chief complaints:** Coryza, headache, evening-predominant fever (3 days).\n\n"
-                "**Modalities:** Chilly patient, thirstless, sore throat.\n\n"
-                "**Working impression:** Acute febrile catarrh."
+                "**મુખ્ય ફરિયાદ:** શરદી, માથાનો દુખાવો, સાંજે વધતો તાવ (૩ દિવસ).\n\n"
+                "**લક્ષણો:** ઠંડી લાગે છે, તરસ નથી, ગળામાં દુખાવો.\n\n"
+                "**કાર્યકારી નિદાન:** તીવ્ર જ્વર સાથે શરદી."
             ),
             "remedy_suggestions": (
-                "- **Gelsemium 30C** — droopy, thirstless, aching, evening fever pattern.\n"
-                "- **Bryonia 30C** — consider if thirst is present with worse-from-motion.\n"
-                "- **Belladonna 200C** — if fever onset was sudden/high with throbbing headache."
+                "- **Gelsemium 30C** — ઠંડી, તરસ વિના, દુખાવો, સાંજનો તાવ.\n"
+                "- **Bryonia 30C** — જો તરસ હોય અને હલનચલનથી વધુ દુખાવો.\n"
+                "- **Belladonna 200C** — જો તાવ અચાનક અને તીવ્ર આવ્યો હોય."
             ),
             "rubrics": [
-                {"rubric": "Fever, evening aggravation", "meaning": "Symptoms intensify in the evening hours"},
-                {"rubric": "Thirstlessness during fever", "meaning": "No desire for water despite fever"},
+                {"rubric": "તાવ, સાંજે વધારો", "meaning": "સાંજના સમયે લક્ષણો વધે છે"},
+                {"rubric": "તાવમાં તરસ ન લાગવી", "meaning": "તાવ હોવા છતાં પાણીની ઈચ્છા નથી"},
             ],
             "miasm": "psoric",
             "ai_model": "mock-analyzer",

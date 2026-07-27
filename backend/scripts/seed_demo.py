@@ -182,7 +182,7 @@ def main() -> int:
                                 clinic_id=clinic.id,
                                 patient_code=f"{spec['prefix']}-P-{n:06d}",
                                 first_name=first_name, last_name=f"{last_name}",
-                                phone=f"9{spec['prefix'][0]}{n:08d}"[:10],
+                                phone=f"98{n:08d}"[:10],
                                 age_years=rng.randint(18, 68),
                                 gender=rng.choice(["male", "female"]),
                                 city=spec["city"], patient_type="online",

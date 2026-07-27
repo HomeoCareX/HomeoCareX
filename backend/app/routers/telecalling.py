@@ -191,6 +191,9 @@ def log_call(
     if called_at > datetime.now(timezone.utc) + timedelta(minutes=1):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "called_at cannot be in the future")
 
+    # Convert to UTC before saving to database to keep all stored times in UTC.
+    called_at = called_at.astimezone(timezone.utc)
+
     call = Call(
         clinic_id=user.clinic_id, assignment_id=assignment.id, patient_id=assignment.patient_id,
         telecaller_id=user.id, outcome=payload.outcome,

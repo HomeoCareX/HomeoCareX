@@ -67,11 +67,12 @@ export default function Register() {
         {step === "form" && (
           <form onSubmit={submitForm}>
             <label>Clinic name *</label>
-            <input className="input" value={f.name} onChange={(e) => upd("name", e.target.value)} required />
+            <input className="input" maxLength={255} value={f.name} onChange={(e) => upd("name", e.target.value)} required />
             <div className="row">
               <div>
                 <label>Clinic phone *</label>
-                <input className="input" value={f.phone} onChange={(e) => upd("phone", e.target.value)} required />
+                <input className="input" maxLength={15} inputMode="numeric" pattern="[0-9]*"
+                  value={f.phone} onChange={(e) => upd("phone", e.target.value.replace(/\D/g, ""))} required />
               </div>
               <div>
                 <label>Case prefix *</label>
@@ -79,19 +80,20 @@ export default function Register() {
               </div>
             </div>
             <label>City</label>
-            <input className="input" value={f.city} onChange={(e) => upd("city", e.target.value)} />
+            <input className="input" maxLength={100} value={f.city} onChange={(e) => upd("city", e.target.value)} />
             <hr style={{ margin: "20px 0", border: 0, borderTop: "1px solid var(--line)" }} />
             <p className="muted" style={{ margin: 0, fontWeight: 700 }}>Main doctor (you)</p>
             <label>Full name *</label>
-            <input className="input" value={f.doctor_name} onChange={(e) => upd("doctor_name", e.target.value)} required />
+            <input className="input" maxLength={100} value={f.doctor_name} onChange={(e) => upd("doctor_name", e.target.value)} required />
             <div className="row">
               <div>
                 <label>Mobile (login ID) *</label>
-                <input className="input" value={f.doctor_phone} onChange={(e) => upd("doctor_phone", e.target.value)} required />
+                <input className="input" maxLength={15} inputMode="numeric" pattern="[0-9]*"
+                  value={f.doctor_phone} onChange={(e) => upd("doctor_phone", e.target.value.replace(/\D/g, ""))} required />
               </div>
               <div>
                 <label>Qualification</label>
-                <input className="input" value={f.qualification} onChange={(e) => upd("qualification", e.target.value)} placeholder="BHMS" />
+                <input className="input" maxLength={100} value={f.qualification} onChange={(e) => upd("qualification", e.target.value)} placeholder="BHMS" />
               </div>
             </div>
             {err && <div className="error">{err}</div>}

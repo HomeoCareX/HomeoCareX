@@ -224,6 +224,8 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
   const telecallers = staff.filter((u) => u.role === "telecaller" && u.is_active);
   const doctors = staff.filter((u) => ["assistant_doctor", "senior_doctor", "main_doctor"].includes(u.role) && u.is_active);
 
+  const phoneValid = /^\d{10,15}$/.test(f.phone);
+
   const save = useMutation({
     mutationFn: async () => {
       // The API rejects "" for optional fields it validates (phone, email), so
@@ -258,21 +260,23 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
         <div className="row">
           <div>
             <label>First name *</label>
-            <input className="input" value={f.first_name} onChange={(e) => upd("first_name", e.target.value)} />
+            <input className="input" maxLength={100} value={f.first_name} onChange={(e) => upd("first_name", e.target.value)} />
           </div>
           <div>
             <label>Last name</label>
-            <input className="input" value={f.last_name} onChange={(e) => upd("last_name", e.target.value)} />
+            <input className="input" maxLength={100} value={f.last_name} onChange={(e) => upd("last_name", e.target.value)} />
           </div>
         </div>
         <div className="row">
           <div>
-            <label>Mobile *</label>
-            <input className="input" value={f.phone} onChange={(e) => upd("phone", e.target.value)} />
+            <label>Mobile * <span className="muted" style={{fontSize:11}}>(digits only)</span></label>
+            <input className="input" maxLength={15} inputMode="numeric" pattern="[0-9]*"
+              value={f.phone} onChange={(e) => upd("phone", e.target.value.replace(/\D/g, ""))} />
+            {f.phone && !phoneValid && <span style={{color:"var(--danger)",fontSize:12}}>10-15 digits required</span>}
           </div>
           <div>
             <label>Age *</label>
-            <input className="input" type="number" value={f.age_years} onChange={(e) => upd("age_years", e.target.value)} />
+            <input className="input" type="number" min={0} max={150} value={f.age_years} onChange={(e) => upd("age_years", e.target.value)} />
           </div>
           <div>
             <label>Gender</label>
@@ -286,7 +290,7 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
         <div className="row">
           <div>
             <label>City</label>
-            <input className="input" value={f.city} onChange={(e) => upd("city", e.target.value)} />
+            <input className="input" maxLength={100} value={f.city} onChange={(e) => upd("city", e.target.value)} />
           </div>
           <div>
             <label>Primary complaint</label>
@@ -333,21 +337,23 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
             <div className="row" style={{ marginTop: 12 }}>
               <div>
                 <label>Alternate mobile</label>
-                <input className="input" value={f.alt_phone} onChange={(e) => upd("alt_phone", e.target.value)} />
+                <input className="input" maxLength={15} inputMode="numeric" pattern="[0-9]*"
+                  value={f.alt_phone} onChange={(e) => upd("alt_phone", e.target.value.replace(/\D/g, ""))} />
               </div>
               <div>
                 <label>Email</label>
-                <input className="input" value={f.email} onChange={(e) => upd("email", e.target.value)} />
+                <input className="input" type="email" maxLength={255} value={f.email} onChange={(e) => upd("email", e.target.value)} />
               </div>
               <div>
                 <label>Pincode</label>
-                <input className="input" value={f.pincode} onChange={(e) => upd("pincode", e.target.value)} />
+                <input className="input" maxLength={10} inputMode="numeric" pattern="[0-9]*"
+                  value={f.pincode} onChange={(e) => upd("pincode", e.target.value.replace(/\D/g, ""))} />
               </div>
             </div>
             <div className="row">
               <div style={{ flex: 2 }}>
                 <label>Address</label>
-                <input className="input" value={f.address} onChange={(e) => upd("address", e.target.value)} />
+                <input className="input" maxLength={500} value={f.address} onChange={(e) => upd("address", e.target.value)} />
               </div>
               <div>
                 <label>Blood group</label>
@@ -362,27 +368,27 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
             <div className="row">
               <div>
                 <label>Allergies</label>
-                <input className="input" value={f.allergies} onChange={(e) => upd("allergies", e.target.value)} />
+                <input className="input" maxLength={500} value={f.allergies} onChange={(e) => upd("allergies", e.target.value)} />
               </div>
               <div>
                 <label>Chronic conditions</label>
-                <input className="input" value={f.chronic_conditions} onChange={(e) => upd("chronic_conditions", e.target.value)} />
+                <input className="input" maxLength={500} value={f.chronic_conditions} onChange={(e) => upd("chronic_conditions", e.target.value)} />
               </div>
             </div>
             <div className="row">
               <div>
                 <label>Current medications</label>
-                <input className="input" value={f.current_medications} onChange={(e) => upd("current_medications", e.target.value)} />
+                <input className="input" maxLength={500} value={f.current_medications} onChange={(e) => upd("current_medications", e.target.value)} />
               </div>
               <div>
                 <label>Family history</label>
-                <input className="input" value={f.family_history} onChange={(e) => upd("family_history", e.target.value)} />
+                <input className="input" maxLength={500} value={f.family_history} onChange={(e) => upd("family_history", e.target.value)} />
               </div>
             </div>
             <div className="row">
               <div>
                 <label>Referred by</label>
-                <input className="input" value={f.referred_by} onChange={(e) => upd("referred_by", e.target.value)} />
+                <input className="input" maxLength={200} value={f.referred_by} onChange={(e) => upd("referred_by", e.target.value)} />
               </div>
             </div>
           </>
@@ -396,7 +402,7 @@ function AddPatientModal({ onClose, onSaved }: { onClose: () => void; onSaved: (
         <div className="row" style={{ marginTop: 20 }}>
           <button className="btn secondary" onClick={onClose}>Cancel</button>
           {/* Age or DOB is required server-side, so gate the button on it too. */}
-          <button className="btn" disabled={!f.first_name || !f.phone || !f.age_years || (f.patient_type === "online" && !f.assigned_telecaller_id) || (f.patient_type === "clinic" && !f.assigned_doctor_id) || save.isPending}
+          <button className="btn" disabled={!f.first_name || !f.phone || !phoneValid || !f.age_years || (f.patient_type === "online" && !f.assigned_telecaller_id) || (f.patient_type === "clinic" && !f.assigned_doctor_id) || save.isPending}
             onClick={() => save.mutate()}>
             {save.isPending ? "Saving…" : "Save patient"}
           </button>

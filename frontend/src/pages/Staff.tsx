@@ -92,19 +92,21 @@ function InviteModal({ onClose, onSaved }: { onClose: () => void; onSaved: () =>
         ) : (
           <>
             <label>Full name *</label>
-            <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-            <label>Mobile *</label>
-            <input className="input" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} />
+            <input className="input" maxLength={100} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
+            <label>Mobile * <span className="muted" style={{fontSize:11}}>(digits only)</span></label>
+            <input className="input" maxLength={15} inputMode="numeric" pattern="[0-9]*"
+              value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value.replace(/\D/g, "") })} />
+            {f.phone && !/^\d{10,15}$/.test(f.phone) && <span style={{color:"var(--danger)",fontSize:12}}>10-15 digits required</span>}
             <label>Role *</label>
             <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
               {ASSIGNABLE.map((r) => <option key={r} value={r}>{ROLE_LABELS[r]}</option>)}
             </select>
             <label>Specialization</label>
-            <input className="input" value={f.specialization} onChange={(e) => setF({ ...f, specialization: e.target.value })} />
+            <input className="input" maxLength={200} value={f.specialization} onChange={(e) => setF({ ...f, specialization: e.target.value })} />
             {err && <div className="error">{err}</div>}
             <div className="row" style={{ marginTop: 20 }}>
               <button className="btn secondary" onClick={onClose}>Cancel</button>
-              <button className="btn" disabled={!f.name || !f.phone || save.isPending} onClick={() => save.mutate()}>
+              <button className="btn" disabled={!f.name || !f.phone || !/^\d{10,15}$/.test(f.phone) || save.isPending} onClick={() => save.mutate()}>
                 {save.isPending ? "Inviting…" : "Send invite"}
               </button>
             </div>

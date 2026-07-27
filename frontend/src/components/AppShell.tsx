@@ -13,6 +13,7 @@ const NAV = [
   { to: "/my-growth", label: "My Growth", icon: "📈", roles: ["telecaller"] },
   { to: "/telecallers", label: "Telecallers", icon: "📊", roles: ["main_doctor", "senior_doctor"] },
   { to: "/staff", label: "Staff", icon: "👥", roles: ["main_doctor"] },
+  { to: "/settings", label: "Settings", icon: "⚙️", roles: ["main_doctor"] },
 ];
 
 export function AppShell({ children }: { children: React.ReactNode }) {

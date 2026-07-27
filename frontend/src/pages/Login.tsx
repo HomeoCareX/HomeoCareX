@@ -61,7 +61,8 @@ export default function Login() {
           <p className="muted" style={{ marginTop: 4 }}>Sign in to your clinic account.</p>
 
           <label>Mobile number</label>
-          <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)}
+          <input className="input" maxLength={15} value={phone}
+            onChange={(e) => setPhone(e.target.value.replace(/\D/g, ""))}
             placeholder="9825011111" autoFocus inputMode="numeric" />
           <label>PIN</label>
           <input className="input" type="password" inputMode="numeric" value={pin}

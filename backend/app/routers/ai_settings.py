@@ -10,6 +10,8 @@ Everything is gated on `settings.manage` (main doctor only by default) except
 the read of the clinic's own AI settings, which any signed-in user needs to
 know what output language to expect.
 """
+from typing import Optional
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -17,13 +19,15 @@ from sqlalchemy.orm import Session
 from ..audit import CREATE, UPDATE, diff_of, record, snapshot
 from ..database import get_db
 from ..deps import get_current_user, require
-from ..models import AiPromptTemplate, AiSetting, User
+from ..models import AiPromptTemplate, AiSetting, Clinic, User
 from ..schemas import (
     AiPromptTemplateCreate, AiPromptTemplateOut, AiPromptTemplateUpdate,
-    AiSettingOut, AiSettingUpdate,
+    AiSettingOut, AiSettingUpdate, ClinicOut, ClinicUpdate,
 )
 
 router = APIRouter(prefix="/v1/ai", tags=["ai-settings"])
+
+clinic_router = APIRouter(prefix="/v1", tags=["clinic"])
 
 SETTING_FIELDS = (
     "output_language", "max_regenerations", "rag_enabled", "rag_top_k",
@@ -88,7 +92,7 @@ def update_ai_settings(
 
 @router.get("/prompt-templates", response_model=list[AiPromptTemplateOut])
 def list_templates(
-    prompt_type: str | None = None,
+    prompt_type: Optional[str] = None,
     include_inactive: bool = False,
     user: User = Depends(require("settings.manage")),
     db: Session = Depends(get_db),
@@ -101,7 +105,7 @@ def list_templates(
     return db.scalars(stmt.order_by(AiPromptTemplate.created_at.desc())).all()
 
 
-def _clear_other_defaults(db: Session, clinic_id: str, prompt_type: str, keep_id: str | None):
+def _clear_other_defaults(db: Session, clinic_id: str, prompt_type: str, keep_id: Optional[str]):
     """Only one default per prompt type — a second one makes the pipeline's choice arbitrary."""
     others = db.scalars(
         select(AiPromptTemplate).where(
@@ -165,3 +169,27 @@ def update_template(
     db.commit()
     db.refresh(template)
     return template
+
+
+# ---------- Clinic profile ----------
+@clinic_router.get("/clinic", response_model=ClinicOut)
+def get_clinic(user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    return db.get(Clinic, user.clinic_id)
+
+
+@clinic_router.put("/clinic", response_model=ClinicOut)
+def update_clinic(
+    payload: ClinicUpdate,
+    user: User = Depends(require("clinic.edit")),
+    db: Session = Depends(get_db),
+):
+    clinic = db.get(Clinic, user.clinic_id)
+    before = snapshot(clinic, ("name", "phone", "email", "address", "city", "state", "pincode", "registration_no"))
+    for k, v in payload.model_dump(exclude_unset=True).items():
+        setattr(clinic, k, v)
+    changes = diff_of(before, snapshot(clinic, ("name", "phone", "email", "address", "city", "state", "pincode", "registration_no")))
+    if changes:
+        record(db, user, "clinic", clinic.id, UPDATE, diff=changes)
+    db.commit()
+    db.refresh(clinic)
+    return clinic
