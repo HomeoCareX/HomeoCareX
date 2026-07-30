@@ -59,9 +59,25 @@ label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 6px
 
 /* App shell */
 .shell { display: grid; grid-template-columns: 240px 1fr; min-height: 100vh; }
-.sidebar { background: #0f1b34; color: #cdd6e8; padding: 20px 14px; position: relative; }
+/* Sticky + viewport-tall so the nav and the profile card stay on screen while
+   the main column scrolls. Without this the sidebar grows to the height of the
+   page and the profile footer ends up far below the fold on long dashboards. */
+.sidebar {
+  background: #0f1b34; color: #cdd6e8; padding: 20px 14px;
+  position: sticky; top: 0; height: 100vh; align-self: start;
+  display: flex; flex-direction: column;
+  /* `position: sticky` always creates a stacking context, so the z-index on the
+     bell and profile popovers is scoped to this element. Without a z-index here
+     the whole sidebar sits at level 0 and any positioned content in .main (the
+     sticky .report-list, for one) paints over those popovers because .main comes
+     later in the DOM. Must stay below .modal-bg (50) so dialogs still cover the
+     nav rail. */
+  z-index: 30;
+}
 .sidebar .logo { color: #fff; font-weight: 800; font-size: 18px; }
-.sidebar-top { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px 20px; }
+.sidebar-top { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px 20px; flex-shrink: 0; }
+/* Only the link list scrolls, so a long nav can never push the profile off. */
+.sidebar-nav { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
 .sidebar a {
   display: flex; align-items: center; gap: 10px; color: #cdd6e8; padding: 12px 14px;
   border-radius: 10px; margin-bottom: 4px; font-weight: 600; transition: background 0.12s, color 0.12s;
@@ -69,7 +85,7 @@ label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 6px
 .sidebar a.active, .sidebar a:hover { background: #1e3059; color: #fff; }
 .main { padding: 26px 32px; min-width: 0; }
 
-.sidebar-footer { position: absolute; bottom: 20px; left: 14px; right: 14px; }
+.sidebar-footer { margin-top: auto; padding-top: 12px; flex-shrink: 0; }
 .sidebar-avatar {
   width: 36px; height: 36px; border-radius: 50%; background: #28407a; color: #fff;
   display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 13px; flex-shrink: 0;

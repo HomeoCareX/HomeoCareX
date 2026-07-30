@@ -14,7 +14,11 @@ export interface Point {
 // Not a React hook — plain geometry. Named without the `use` prefix so it can
 // sit after the early return above.
 function scaleFor(points: Point[], height: number, width: number, maxOverride?: number) {
-  const max = Math.max(maxOverride ?? 0, ...points.map((p) => p.value), 1);
+  const raw = Math.max(maxOverride ?? 0, ...points.map((p) => p.value), 1);
+  // Snap a small integer range up to an even number so the mid gridline lands on
+  // a whole value — a max of 5 otherwise drew its middle tick at 2.5 but printed
+  // the rounded "3" next to it.
+  const max = raw <= 20 && Number.isInteger(raw) ? raw + (raw % 2) : raw;
   const innerW = width - PAD.left - PAD.right;
   const innerH = height - PAD.top - PAD.bottom;
   const x = (i: number) =>
@@ -96,21 +100,26 @@ export function BarChart({
 }) {
   const width = 560;
   if (!points.length) return <div className="empty">Not enough data yet.</div>;
-  const { max, x, y } = scaleFor(points, height, width);
-  const barW = Math.max(6, Math.min(34, (width - PAD.left - PAD.right) / points.length - 8));
+  const { max, y, innerW } = scaleFor(points, height, width);
+  // Bars sit in bands, not on the line-chart's point positions: centring a bar
+  // on x(0)/x(n-1) pushed half of the first and last bar outside the axes, over
+  // the y-tick labels and past the right edge.
+  const band = innerW / points.length;
+  const barW = Math.max(4, Math.min(34, band - 8));
+  const bx = (i: number) => PAD.left + band * i + (band - barW) / 2;
 
   return (
     <svg viewBox={`0 0 ${width} ${height}`} className="chart" role="img">
       <Axis max={max} width={width} height={height} />
       {points.map((p, i) => (
         <g key={i}>
-          <rect x={x(i) - barW / 2} y={y(p.value)} width={barW}
+          <rect x={bx(i)} y={y(p.value)} width={barW}
                 height={Math.max(0, height - PAD.bottom - y(p.value))}
                 rx={3} fill={color} />
           <title>{`${p.label}: ${p.value}${suffix}`}</title>
         </g>
       ))}
-      <XLabels points={points} x={x} height={height} />
+      <XLabels points={points} x={(i) => bx(i) + barW / 2} height={height} />
     </svg>
   );
 }

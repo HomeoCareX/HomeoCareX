@@ -48,6 +48,9 @@ DEFAULT_MATRIX: dict[str, set[str]] = {
         "patient.add", "patient.edit", "case.record", "case.assess",
     },
     "telecaller": {
+        # A telecaller takes enquiries directly, so they must be able to create
+        # the lead and queue their own follow-up rather than wait for a list.
+        "patient.add",
         "call.upload",
     },
     "receptionist": {

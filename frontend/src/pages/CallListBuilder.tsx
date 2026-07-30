@@ -119,7 +119,12 @@ export default function CallListBuilder() {
   );
 }
 
-const SOURCES = ["walk_in", "phone_enquiry", "referral", "camp"];
+// Must stay in step with LeadSourceChoice in backend/app/schemas.py — a value
+// missing there is rejected with a 422 the form cannot explain.
+const SOURCES = [
+  "walk_in", "phone_enquiry", "referral", "camp", "online_ad", "social_media",
+  "google", "existing_patient", "other",
+];
 
 function AddLeadModal({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
   const [err, setErr] = useState("");

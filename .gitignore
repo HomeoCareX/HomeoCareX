@@ -223,3 +223,8 @@ __marimo__/
 
 # macOS
 .DS_Store
+
+# Real patient call recordings / transcripts — never push these to GitHub.
+testing_recording_data/
+backend/recordings/
+backend/media/

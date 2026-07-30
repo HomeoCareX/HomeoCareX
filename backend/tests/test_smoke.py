@@ -50,9 +50,18 @@ def test_staff_invite_and_permissions(client):
     assert acc.status_code == 200
 
     tlog = client.post("/v1/auth/login", json={"phone": "9811122233", "pin": "4321"}).json()["access_token"]
-    deny = client.post("/v1/patients", headers={"Authorization": f"Bearer {tlog}"}, json={
+    TH = {"Authorization": f"Bearer {tlog}"}
+
+    # A telecaller takes enquiries on the phone, so creating the lead is allowed.
+    allow = client.post("/v1/patients", headers=TH, json={
         "first_name": "X", "phone": "9000000000", "age_years": 1})
-    assert deny.status_code == 403  # telecaller lacks patient.add
+    assert allow.status_code == 201  # telecaller holds patient.add
+
+    # ...but the matrix still fences off everything outside their job.
+    assert client.post("/v1/staff/invite", headers=TH, json={
+        "name": "Nope", "phone": "9822200011", "role": "telecaller"}).status_code == 403
+    assert client.delete(
+        f"/v1/patients/{allow.json()['id']}", headers=TH).status_code == 403
 
 
 def test_telecaller_patient_visibility_and_assignment(client):

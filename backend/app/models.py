@@ -160,6 +160,9 @@ DROP_REASONS = (
 # Where the lead came from — used by the lead-source ROI report.
 LEAD_SOURCES = (
     "walk_in",
+    # An enquiry that arrived as a phone call — the channel a telecaller-run
+    # clinic books most of its first appointments from.
+    "phone_enquiry",
     "referral",
     "camp",
     "online_ad",
@@ -361,6 +364,12 @@ class Call(Base, TimestampMixin):
     recording_duration_s: Mapped[Optional[int]] = mapped_column(Integer)
     processing_status: Mapped[str] = mapped_column(String(15), nullable=False, default="none")
     error_message: Mapped[Optional[str]] = mapped_column(Text)
+
+    @property
+    def has_recording(self) -> bool:
+        """Serialised in place of recording_path so the API never exposes a
+        server filesystem path to the client."""
+        return bool(self.recording_path)
 
 
 class CallAnalysis(Base, TimestampMixin):

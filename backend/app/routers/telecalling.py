@@ -18,10 +18,14 @@ from ..models import (
 from ..reporting import IST, ist_today
 from ..schemas import (
     CallAssignmentCreate, CallAssignmentOut, CallCreate, CallDetailOut,
-    CallOut, LeadFieldsUpdate, PatientOut,
+    CallOut, LeadFieldsUpdate, PatientOut, SelfQueueCreate,
 )
 
 router = APIRouter(prefix="/v1", tags=["telecalling"])
+
+# Phone call recorders produce these; Groq Whisper accepts all of them.
+ALLOWED_AUDIO_EXT = {".m4a", ".mp3", ".mp4", ".wav", ".ogg", ".opus", ".webm", ".aac", ".flac"}
+MAX_RECORDING_BYTES = 50 * 1024 * 1024
 
 
 def _assignment_out(a: CallAssignment, patient: Patient) -> CallAssignmentOut:
@@ -111,6 +115,84 @@ def my_calls_today(
     return out
 
 
+@router.get("/my/schedule")
+def my_schedule(
+    days: int = 14,
+    user: User = Depends(require("call.upload")), db: Session = Depends(get_db),
+):
+    """Per-day counts for everything scheduled to me from today onward.
+
+    `/my/calls` answers a single date, so a list built for tomorrow was invisible
+    to the telecaller until tomorrow arrived — they had no way to know work was
+    waiting. This is the forward view that makes a scheduled list discoverable.
+    """
+    days = max(1, min(days, 60))
+    today = ist_today()
+    horizon = today + timedelta(days=days)
+    rows = db.scalars(
+        select(CallAssignment)
+        .where(
+            CallAssignment.telecaller_id == user.id,
+            CallAssignment.call_date >= today,
+            CallAssignment.call_date <= horizon,
+            CallAssignment.status != "cancelled",
+        )
+        .order_by(CallAssignment.call_date)
+    ).all()
+
+    by_date: dict[date, dict] = {}
+    for a in rows:
+        slot = by_date.setdefault(
+            a.call_date,
+            {"call_date": a.call_date, "total": 0, "pending": 0, "done": 0},
+        )
+        slot["total"] += 1
+        if a.status == "pending":
+            slot["pending"] += 1
+        else:
+            slot["done"] += 1
+    return list(by_date.values())
+
+
+@router.post("/my/call-queue", status_code=201)
+def add_to_my_queue(
+    payload: SelfQueueCreate,
+    user: User = Depends(require("call.upload")), db: Session = Depends(get_db),
+):
+    """A telecaller queues a lead for themselves on a chosen date.
+
+    Leads also arrive from a walk-in enquiry the telecaller took themselves, so
+    they must be able to schedule their own follow-up without waiting for a
+    receptionist to build the list.
+    """
+    patient = db.get(Patient, payload.patient_id)
+    if not patient or patient.clinic_id != user.clinic_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient not found")
+
+    exists = db.scalar(
+        select(CallAssignment).where(
+            CallAssignment.patient_id == payload.patient_id,
+            CallAssignment.telecaller_id == user.id,
+            CallAssignment.call_date == payload.call_date,
+        )
+    )
+    if exists:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, "Already in your queue for that date"
+        )
+
+    patient.assigned_telecaller_id = user.id
+    patient.patient_type = "online"
+    a = CallAssignment(
+        clinic_id=user.clinic_id, patient_id=payload.patient_id,
+        telecaller_id=user.id, assigned_by=user.id, call_date=payload.call_date,
+    )
+    db.add(a)
+    db.commit()
+    db.refresh(a)
+    return _assignment_out(a, patient)
+
+
 @router.patch("/call-assignments/{assignment_id}", response_model=CallAssignmentOut)
 def update_assignment(
     assignment_id: str, telecaller_id: Optional[str] = None, call_date: Optional[date] = None,
@@ -176,9 +258,6 @@ def update_lead_fields(
 def log_call(
     payload: CallCreate, user: User = Depends(require("call.upload")), db: Session = Depends(get_db)
 ):
-    assignment = db.get(CallAssignment, payload.assignment_id)
-    if not assignment or assignment.clinic_id != user.clinic_id or assignment.telecaller_id != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Assignment not found")
     if payload.outcome == "connected" and not payload.onboarding_decision:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "onboarding_decision is required when outcome=connected")
 
@@ -193,6 +272,35 @@ def log_call(
 
     # Convert to UTC before saving to database to keep all stored times in UTC.
     called_at = called_at.astimezone(timezone.utc)
+
+    if payload.assignment_id:
+        assignment = db.get(CallAssignment, payload.assignment_id)
+        if (not assignment or assignment.clinic_id != user.clinic_id
+                or assignment.telecaller_id != user.id):
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Assignment not found")
+    else:
+        # No list entry: anchor the call to the assignment for the day it actually
+        # happened, opening one if the telecaller never had that lead on a list.
+        patient = db.get(Patient, payload.patient_id)
+        if not patient or patient.clinic_id != user.clinic_id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Patient not found")
+        call_day = called_at.astimezone(IST).date()
+        assignment = db.scalar(
+            select(CallAssignment).where(
+                CallAssignment.patient_id == patient.id,
+                CallAssignment.telecaller_id == user.id,
+                CallAssignment.call_date == call_day,
+            )
+        )
+        if not assignment:
+            assignment = CallAssignment(
+                clinic_id=user.clinic_id, patient_id=patient.id,
+                telecaller_id=user.id, assigned_by=user.id, call_date=call_day,
+            )
+            db.add(assignment)
+            db.flush()
+            patient.assigned_telecaller_id = user.id
+            patient.patient_type = "online"
 
     call = Call(
         clinic_id=user.clinic_id, assignment_id=assignment.id, patient_id=assignment.patient_id,
@@ -283,6 +391,12 @@ def process_call(call_id: str) -> None:
             db.commit()
             return
 
+        # call_analyses.call_id is unique, so a re-upload or a retry must replace
+        # the previous analysis rather than insert a second one.
+        prior = db.scalar(select(CallAnalysis).where(CallAnalysis.call_id == call_id))
+        if prior:
+            db.delete(prior)
+            db.flush()
         db.add(CallAnalysis(
             call_id=call_id, transcript=t["content"], segments=t.get("segments"),
             scores=a.get("scores"), good_moments=a.get("good_moments"),
@@ -307,20 +421,62 @@ def upload_call_recording(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
 
     ext = os.path.splitext(file.filename or "")[1].lower() or ".m4a"
+    if ext not in ALLOWED_AUDIO_EXT:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"Unsupported audio type '{ext}'. Use one of: {', '.join(sorted(ALLOWED_AUDIO_EXT))}",
+        )
     dest_dir = _call_media_dir(user.clinic_id, call_id)
     dest_path = os.path.join(dest_dir, f"{uuid.uuid4()}{ext}")
     data = file.file.read()
     if not data:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Empty file")
+    # A phone call recording is a few MB; the cap stops one bad upload from
+    # filling the disk (the whole body is already buffered in memory here).
+    if len(data) > MAX_RECORDING_BYTES:
+        raise HTTPException(
+            status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            f"Recording is larger than {MAX_RECORDING_BYTES // (1024 * 1024)} MB",
+        )
     with open(dest_path, "wb") as f:
         f.write(data)
 
+    # Replacing an earlier recording leaves the old file orphaned on disk.
+    old_path = call.recording_path
     call.recording_path = dest_path
     call.recording_mime = file.content_type
     call.processing_status = "pending"
     call.error_message = None
     db.commit()
+    if old_path and old_path != dest_path and os.path.isfile(old_path):
+        try:
+            os.remove(old_path)
+        except OSError:
+            pass  # A stale file is not worth failing the upload over.
 
+    background_tasks.add_task(process_call, call_id)
+    return {"call_id": call_id, "status": "processing_queued"}
+
+
+@router.post("/calls/{call_id}/reanalyse", status_code=202)
+def reanalyse_call(
+    call_id: str, background_tasks: BackgroundTasks,
+    user: User = Depends(require("call.upload")), db: Session = Depends(get_db),
+):
+    """Re-run transcription and coaching on the recording already on file.
+
+    Needed after a failed run, and after an API key is configured — the analysis
+    stored while running in mock mode is otherwise permanent.
+    """
+    call = db.get(Call, call_id)
+    if not call or call.clinic_id != user.clinic_id or call.telecaller_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Call not found")
+    if not call.recording_path or not os.path.isfile(call.recording_path):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This call has no recording to analyse")
+
+    call.processing_status = "pending"
+    call.error_message = None
+    db.commit()
     background_tasks.add_task(process_call, call_id)
     return {"call_id": call_id, "status": "processing_queued"}
 

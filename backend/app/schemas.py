@@ -13,8 +13,8 @@ PatientStatus = Literal["lead", "onboarded", "active", "not_interested"]
 # what makes "which camp actually converts" and "why are we losing leads"
 # answerable with a GROUP BY instead of a text search.
 LeadSourceChoice = Literal[
-    "walk_in", "referral", "camp", "online_ad", "social_media", "google",
-    "existing_patient", "other",
+    "walk_in", "phone_enquiry", "referral", "camp", "online_ad", "social_media",
+    "google", "existing_patient", "other",
 ]
 DropReasonChoice = Literal[
     "cost", "distance", "spouse_family", "trying_allopathy", "not_interested",
@@ -544,6 +544,11 @@ class CallAssignmentCreate(BaseModel):
     call_date: date
 
 
+class SelfQueueCreate(BaseModel):
+    patient_id: str
+    call_date: date
+
+
 class CallAssignmentOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -555,7 +560,11 @@ class CallAssignmentOut(BaseModel):
 
 
 class CallCreate(BaseModel):
-    assignment_id: str
+    # Either anchor the call to a list entry the telecaller was given, or name the
+    # patient directly and let the API find/open an assignment for that date —
+    # a call that actually happened must be loggable even with no list built.
+    assignment_id: Optional[str] = None
+    patient_id: Optional[str] = None
     outcome: CallOutcome
     onboarding_decision: Optional[OnboardingDecision] = None
     decision_note: Optional[str] = None
@@ -564,6 +573,12 @@ class CallCreate(BaseModel):
     # Telecallers often log a batch of calls at the end of the shift, so the
     # moment of the call can be back-dated. Defaults to now; never in the future.
     called_at: Optional[datetime] = None
+
+    @model_validator(mode="after")
+    def _needs_a_target(self):
+        if not self.assignment_id and not self.patient_id:
+            raise ValueError("Provide either assignment_id or patient_id")
+        return self
 
 
 class CallAnalysisOut(BaseModel):
@@ -591,6 +606,12 @@ class CallOut(BaseModel):
     processing_status: str
     error_message: Optional[str] = None
     created_at: datetime
+    # When the call happened, which for a back-dated entry is not created_at —
+    # the history list must show this or a batch logged at day's end reads wrong.
+    called_at: datetime
+    # Reads the model property, so the path itself never leaves the server.
+    has_recording: bool = False
+    recording_duration_s: Optional[int] = None
 
 
 class CallDetailOut(CallOut):

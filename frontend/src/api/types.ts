@@ -186,6 +186,13 @@ export interface CallAssignment {
   patient?: Patient | null;
 }
 
+export interface ScheduleDay {
+  call_date: string;
+  total: number;
+  pending: number;
+  done: number;
+}
+
 export interface CallSummary {
   id: string;
   assignment_id: string;
@@ -196,6 +203,9 @@ export interface CallSummary {
   processing_status: string;
   error_message?: string | null;
   created_at: string;
+  called_at: string;
+  has_recording: boolean;
+  recording_duration_s?: number | null;
 }
 
 export interface CallAnalysisT {
