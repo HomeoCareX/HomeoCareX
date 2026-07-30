@@ -10,18 +10,24 @@ services:
       # Bind mount code for hot reloading
       - ./backend/app:/app/app
       - ./backend/scripts:/app/scripts
+      # Real call recordings for demo/testing
+      - ./backend/recordings:/app/recordings:ro
       # Persistent volumes for DB and media uploads
       - sqlite-data:/app/data
       - media-data:/app/media
+    # Secrets and tunables live in backend/.env, which is gitignored. Copy
+    # backend/.env.example to backend/.env and put GROQ_API_KEY there.
+    # Optional so the stack still boots (in mock mode) without the file.
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
+      # Container paths only — these must differ from the host values in .env.
+      # `environment` overrides `env_file`, so anything listed here SHADOWS the
+      # same key in .env. Never put a secret here: this file is committed to git,
+      # and an entry would silently win over the one in .env.
       - DATABASE_URL=sqlite:////app/data/homeoclinic.db
       - MEDIA_DIR=/app/media
-      - OTP_DEV_MODE=true
-      - SCHEDULER_ENABLED=true
-      # Provide your Groq API key here to enable real AI transcripts & coaching
-      - GROQ_API_KEY=
-      - GROQ_TRANSCRIBE_MODEL=whisper-large-v3
-      - GROQ_ANALYSIS_MODEL=llama-3.3-70b-versatile
     restart: unless-stopped
 
   frontend:

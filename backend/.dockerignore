@@ -12,3 +12,11 @@ media/
 .DS_Store
 Dockerfile
 .dockerignore
+
+# Never bake secrets into an image layer: the Dockerfile does `COPY . .`, so
+# without this a local .env would ship inside any built (and pushed) image.
+# The key is injected at RUNTIME via compose `env_file` instead.
+.env
+.env.*
+!.env.example
+recordings/

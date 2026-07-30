@@ -8,7 +8,9 @@ const NAV = [
   { to: "/patients", label: "Patients", icon: "🧑‍⚕️", roles: ["main_doctor", "senior_doctor", "assistant_doctor", "receptionist"] },
   { to: "/case-queue", label: "Review", icon: "📋", roles: ["main_doctor", "senior_doctor"] },
   { to: "/my-calls", label: "My Calls", icon: "📞", roles: ["telecaller"] },
-  { to: "/call-list", label: "Call List", icon: "📇", roles: ["receptionist"] },
+  // Everyone holding call_list.create needs to reach the builder, not just the
+  // receptionist — doctors schedule telecaller follow-ups too.
+  { to: "/call-list", label: "Call List", icon: "📇", roles: ["receptionist", "main_doctor", "senior_doctor"] },
   { to: "/reports", label: "Reports", icon: "📄", roles: ["telecaller", "main_doctor", "senior_doctor"] },
   { to: "/my-growth", label: "My Growth", icon: "📈", roles: ["telecaller"] },
   { to: "/telecallers", label: "Telecallers", icon: "📊", roles: ["main_doctor", "senior_doctor"] },
@@ -27,11 +29,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="logo">Homeo<span style={{ color: "#5b8bff" }}>Clinic</span></div>
           <NotificationBell />
         </div>
-        {nav.map((n) => (
-          <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
-            <span>{n.icon}</span> {n.label}
-          </NavLink>
-        ))}
+        <nav className="sidebar-nav">
+          {nav.map((n) => (
+            <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? "active" : "")}>
+              <span>{n.icon}</span> {n.label}
+            </NavLink>
+          ))}
+        </nav>
         <div className="sidebar-footer">
           <ProfileMenu variant="sidebar" />
         </div>
